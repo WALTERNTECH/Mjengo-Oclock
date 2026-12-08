@@ -44,6 +44,12 @@ export function MapView({ job, worker, onPick, className = "", zoom = 15 }: Prop
       Lf.control.zoom({ position: "bottomright" }).addTo(m);
       if (pick.current) m.on("click", (e) => pick.current?.({ lat: e.latlng.lat, lng: e.latlng.lng }));
       map.current = m;
+      // Sheets and panels animate open: re-measure when the box changes so no tiles are left blank.
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => m.invalidateSize());
+        ro.observe(el.current);
+        m.on("unload", () => ro.disconnect());
+      }
       setReady(true);
     });
     return () => {

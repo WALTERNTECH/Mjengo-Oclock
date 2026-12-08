@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 import { HttpError } from "../utils/http.js";
 import { daraja, describeResult, simulatedDriver, type MpesaDriver, type StkResult } from "../utils/mpesa.js";
 import { emit } from "./events.js";
-import { onExtraFailed, onExtraPaid, onHoldPaid, onTipPaid, type Followups } from "./jobflow.js";
+import { onCrewPaid, onExtraFailed, onExtraPaid, onHoldPaid, onTipPaid, type Followups } from "./jobflow.js";
 import { notifyAll } from "./notify.js";
 
 // Money in. Every payment is an M-Pesa STK prompt, confirmed only by Safaricom's
@@ -14,15 +14,18 @@ import { notifyAll } from "./notify.js";
 // M-Pesa has no card-style pre-authorisation, so the "hold" is the job price plus the
 // client fee collected at booking and kept in escrow until the job is approved.
 
-export type Purpose = "JOB_HOLD" | "JOB_EXTRA" | "JOB_TIP";
+export type Purpose = "JOB_HOLD" | "JOB_EXTRA" | "JOB_TIP" | "CREW_HOLD";
 export type PaymentRow = {
   id: string;
   user_id: string;
   purpose: Purpose;
+  /** Null only for a crew's single prompt (CREW_HOLD); each job then gets its own hold record. */
   job_id: string;
+  crew_id: string | null;
   ref_id: string | null;
   phone: string;
   amount_kes: number;
+  account_ref: string;
   status: "PENDING" | "SUCCESS" | "FAILED" | "CANCELLED";
   driver: string;
   mpesa_checkout_id: string | null;
@@ -49,7 +52,8 @@ export type Started = { paymentId: string; status: "PENDING"; amount: number; me
 export async function startPayment(p: {
   userId: string;
   purpose: Purpose;
-  jobId: string;
+  jobId: string | null;
+  crewId?: string | null;
   refId?: string | null;
   phone: string;
   amount: number;
@@ -60,15 +64,16 @@ export async function startPayment(p: {
   // One prompt at a time per thing being paid for: a double tap never sends two.
   const inFlight = await one(
     db(),
-    `select 1 from payments where job_id = $1 and purpose = $2 and coalesce(ref_id::text, '') = coalesce($3::text, '') and status = 'PENDING' and created_at > now() - interval '90 seconds'`,
-    [p.jobId, p.purpose, p.refId ?? null],
+    `select 1 from payments where coalesce(job_id::text, '') = coalesce($1::text, '') and coalesce(crew_id::text, '') = coalesce($4::text, '') and purpose = $2
+        and coalesce(ref_id::text, '') = coalesce($3::text, '') and status = 'PENDING' and created_at > now() - interval '90 seconds'`,
+    [p.jobId, p.purpose, p.refId ?? null, p.crewId ?? null],
   );
   if (inFlight) throw new HttpError(409, "in_flight", "A payment prompt was just sent. Check your phone.");
   const row = await one<{ id: string }>(
     db(),
-    `insert into payments (user_id, purpose, job_id, ref_id, phone, amount_kes, account_ref, description, driver, meta)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
-    [p.userId, p.purpose, p.jobId, p.refId ?? null, p.phone, p.amount, p.accountRef, p.description, driver.name, JSON.stringify(p.meta ?? {})],
+    `insert into payments (user_id, purpose, job_id, crew_id, ref_id, phone, amount_kes, account_ref, description, driver, meta)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+    [p.userId, p.purpose, p.jobId, p.crewId ?? null, p.refId ?? null, p.phone, p.amount, p.accountRef, p.description, driver.name, JSON.stringify(p.meta ?? {})],
   );
   try {
     const s = await driver.stkPush({ phone: p.phone, amount: p.amount, accountRef: p.accountRef, description: p.description }, callbackUrl());
@@ -95,6 +100,7 @@ export async function settle(r: StkResult, source: "callback" | "query" | "simul
       // A status query can settle a payment before the callback brings the receipt number.
       if (p.status === "SUCCESS" && !p.mpesa_receipt && r.receipt) {
         await q.query(`update payments set mpesa_receipt = $2, raw_callback = coalesce($3::jsonb, raw_callback) where id = $1`, [p.id, r.receipt, raw ? JSON.stringify(raw) : null]);
+        if (p.purpose === "CREW_HOLD") await q.query(`update payments set mpesa_receipt = $2 where meta->>'crewPayment' = $1::text and mpesa_receipt is null`, [p.id, r.receipt]);
       }
       return;
     }
@@ -122,6 +128,7 @@ export async function settle(r: StkResult, source: "callback" | "query" | "simul
 
 async function applySuccess(q: Q, p: PaymentRow, follow: Followups) {
   if (p.purpose === "JOB_HOLD") return onHoldPaid(q, p, follow);
+  if (p.purpose === "CREW_HOLD") return onCrewPaid(q, p, follow);
   if (p.purpose === "JOB_EXTRA") return onExtraPaid(q, p, follow);
   return onTipPaid(q, p, follow);
 }
@@ -131,6 +138,7 @@ export function publicPayment(p: PaymentRow) {
     id: p.id,
     purpose: p.purpose,
     jobId: p.job_id,
+    crewId: p.crew_id ?? null,
     refId: p.ref_id,
     amount: p.amount_kes,
     status: p.status,

@@ -33,7 +33,7 @@ jobsRouter.get("/", async (req, res) => {
   const rows = await many<{ id: string; ref: string; status: string; outcome: string | null; service_name: string; category_id: string; address: string; total_kes: number; paid_kes: number; scheduled_for: Date | null; created_at: Date; worker_name: string | null }>(
     db(),
     `select j.id, j.ref, j.status, j.outcome, j.service_name, j.category_id, j.address, j.total_kes, j.paid_kes, j.scheduled_for, j.created_at, w.full_name as worker_name
-       from jobs j left join users w on w.id = j.worker_id where j.client_id = $1 and not (j.status = 'EXPIRED' and j.paid_kes = 0) order by j.created_at desc limit 100`,
+       from jobs j left join users w on w.id = j.worker_id where j.client_id = $1 and j.employer_id is null and not (j.status = 'EXPIRED' and j.paid_kes = 0) order by j.created_at desc limit 100`,
     [req.user!.id],
   );
   res.json({ jobs: rows.map((r) => ({ id: r.id, ref: r.ref, status: r.status, outcome: r.outcome, service: r.service_name, category: r.category_id, address: r.address, total: r.total_kes, paid: r.paid_kes, scheduledFor: r.scheduled_for, createdAt: r.created_at, worker: r.worker_name })) });

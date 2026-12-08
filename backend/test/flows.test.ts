@@ -39,6 +39,8 @@ before(async () => {
   initPayouts();
   png = await sharp({ create: { width: 24, height: 24, channels: 3, background: "#1a7f43" } }).png().toBuffer();
   const server = createApp().listen(0);
+  // Some tests run for seconds without a request; a socket closed as idle mid-request reads as ECONNRESET.
+  server.keepAliveTimeout = 60_000;
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   close = () => server.close();
 });
@@ -613,6 +615,143 @@ describe("rate schedule", () => {
     ]);
     assert.equal(rows.length, 13, "nothing else is added or retired");
     await db2.close();
+  });
+});
+
+describe("employer accounts", () => {
+  type Person = Awaited<ReturnType<typeof signIn>>;
+  let owner: Person, mgr: Person, viewer: Person, siteId = "", crewId = "";
+  const emp = (method: string, path: string, who: Person, body?: unknown) => call(method, `/api/employer${path}`, body, who.token);
+  const painterDay = () => svc("Painter, by the day");
+
+  it("sets up a company, adds a manager and a viewer by phone, and keeps their roles apart", async () => {
+    owner = await signIn("Asha Wanjiru");
+    assert.equal(ok(await emp("GET", "/me", owner)).employer, null);
+    assert.equal((await emp("GET", "/overview", owner)).status, 403);
+    assert.equal((await emp("POST", "/", owner, { name: "Kijenge Builders", kraPin: "12345" })).status, 400, "a KRA PIN has a fixed shape");
+    const made = ok(await emp("POST", "/", owner, { name: "Kijenge Builders Ltd", kraPin: "p051234567x", billingEmail: "accounts@kijenge.example" }), 201);
+    assert.deepEqual([made.employer.kraPin, made.me.role], ["P051234567X", "owner"]);
+    assert.equal((await emp("POST", "/", owner, { name: "Second Co" })).status, 409, "one company per person");
+
+    mgr = await signIn("Brian Otieno");
+    viewer = await signIn("Carol Akinyi");
+    ok(await emp("POST", "/team", owner, { phone: mgr.phone, role: "manager" }), 201);
+    ok(await emp("POST", "/team", owner, { phone: viewer.phone, role: "viewer" }), 201);
+    assert.equal((await emp("POST", "/team", owner, { phone: mgr.phone, role: "viewer" })).status, 409, "already on the team");
+    assert.match(await lastSms(mgr.phone), /added you to Kijenge Builders Ltd .* as a manager/);
+    ok(await emp("POST", "/team", owner, { phone: "0799000111", role: "viewer" }), 201);
+    assert.match(await lastSms("+254799000111"), /Sign in with this number to accept: .*\/employer/);
+
+    for (const p of [mgr, viewer]) {
+      const me = ok(await emp("GET", "/me", p));
+      assert.equal(me.invites[0].employer, "Kijenge Builders Ltd");
+      ok(await emp("POST", `/invites/${me.invites[0].id}/accept`, p));
+    }
+    assert.equal(ok(await call("GET", "/api/me", undefined, mgr.token)).user.employer.name, "Kijenge Builders Ltd");
+    const team = ok(await emp("GET", "/team", owner)).team;
+    assert.deepEqual(team.map((t: any) => [t.role, t.joined]), [["owner", true], ["manager", true], ["viewer", true], ["viewer", false]]);
+
+    const site = { name: "Kilimani Heights", address: "Argwings Kodhek Rd, Kilimani, Nairobi", ...KILIMANI, notes: "Use gate B" };
+    const v = await emp("POST", "/sites", viewer, site);
+    assert.deepEqual([v.status, v.body.error.code], [403, "employer_role"], "viewers can look but not book");
+    assert.equal((await emp("POST", "/team", mgr, { phone: "0799000222", role: "viewer" })).status, 403, "only owners manage the team");
+    assert.equal((await emp("PATCH", `/team/${team[0].id}`, owner, { role: "manager" })).status, 409, "someone must stay owner");
+    assert.equal((await emp("POST", "/leave", owner)).status, 409);
+    siteId = ok(await emp("POST", "/sites", mgr, site), 201).id;
+  });
+
+  it("books a crew at a saved site, pays with one prompt, dispatches each worker, and approves them together", async () => {
+    await offDuty("painting");
+    const painters = [await worker("Painter A", "painting", KILIMANI), await worker("Painter B", "painting", WESTLANDS), await worker("Painter C", "painting", KAREN)];
+    const body = { serviceId: await painterDay(), size: 3, siteId, quantity: 2, description: "Paint the stairwell and corridors on floors 1 to 3.", poNumber: "PO-7781", clientKey: "crew-key-0001" };
+    const crew = ok(await emp("POST", "/crews", mgr, body), 201).crew;
+    assert.deepEqual([crew.size, crew.total, crew.due, crew.counts.unpaid, crew.jobs.length], [3, 3 * 3488, 3 * 3488, 3, 3]);
+    assert.equal(crew.jobs[0].site.name, "Kilimani Heights");
+    crewId = crew.id;
+    assert.equal(ok(await emp("POST", "/crews", mgr, body), 201).crew.id, crewId, "a retried booking doesn't make a second crew");
+    assert.equal((await emp("POST", `/crews/${crewId}/pay`, viewer, { phone: viewer.phone })).status, 403);
+
+    const p = ok(await emp("POST", `/crews/${crewId}/pay`, mgr, { phone: mgr.phone }), 202);
+    assert.equal(p.amount, 10464);
+    await until(async () => (await call("GET", `/api/mpesa/payments/${p.paymentId}`, undefined, owner.token)).body.payment?.status === "SUCCESS", "crew payment seen by a teammate");
+    const outsider = await signIn("Dan Outsider");
+    assert.equal((await call("GET", `/api/mpesa/payments/${p.paymentId}`, undefined, outsider.token)).status, 404);
+    await until(async () => ok(await emp("GET", `/crews/${crewId}`, owner)).crew.counts.unpaid === 0, "crew confirmed");
+    const shares = await many<{ amount_kes: number; phone: string; status: string }>(db, `select amount_kes, phone, status from payments where crew_id = $1 and purpose = 'JOB_HOLD'`, [crewId]);
+    assert.deepEqual(shares.map((s) => [s.amount_kes, s.phone, s.status]), Array(3).fill([3488, mgr.phone, "SUCCESS"]), "each worker's job holds its own share");
+
+    const jobIds: string[] = [];
+    for (const w of painters) {
+      const o = await until(() => offerFor(w), "offer");
+      ok(await call("POST", `/api/worker/offers/${o.offerId}/accept`, {}, w.token));
+      jobIds.push(o.jobId);
+    }
+    assert.equal(new Set(jobIds).size, 3, "three different workers, one per job");
+    const confirmations = (await sms(mgr.phone)).filter((m) => /confirmed/.test(m.body));
+    assert.equal(confirmations.length, 1, "one text for the crew, not one per worker");
+    assert.match(confirmations[0].body, /crew CR-\w+ confirmed - 3 × Painter, by the day\. KES 10,464 is held .*Finding 3 painters now\. .*\/employer\/crews\//);
+    for (const [i, w] of painters.entries()) {
+      ok(await call("POST", `/api/worker/jobs/${jobIds[i]}/arrive`, {}, w.token));
+      ok(await call("POST", `/api/worker/jobs/${jobIds[i]}/start`, {}, w.token));
+      ok(await upload(`/api/worker/jobs/${jobIds[i]}/complete`, {}, { photos: 1 }, w.token));
+    }
+    assert.equal((await sms(mgr.phone)).filter((m) => /has arrived|has finished/.test(m.body)).length, 0, "per-worker steps stay in the app for a crew");
+    const note = await one<{ link: string }>(db, `select link from notifications where user_id = $1 and title like '%has arrived%' limit 1`, [mgr.id]);
+    assert.match(note!.link, /^\/employer\/jobs\//, "company job notices open in the dashboard");
+    const ov = ok(await emp("GET", "/overview", viewer));
+    assert.equal(ov.counts.to_approve, 3);
+    assert.equal(ov.attention.filter((a: any) => a.kind === "approve").length, 3);
+    const one1 = ok(await emp("GET", `/jobs/${jobIds[0]}`, viewer)).job;
+    assert.deepEqual([one1.org.crew.ref, one1.org.poNumber, one1.org.bookedBy, one1.status], [crew.ref, "PO-7781", "Brian Otieno", "COMPLETED"]);
+
+    assert.equal((await emp("POST", `/crews/${crewId}/approve`, viewer, { stars: 5 })).status, 403);
+    const done = ok(await emp("POST", `/crews/${crewId}/approve`, owner, { stars: 5, review: "Neat work" }));
+    assert.equal(done.approved, 3);
+    for (const id of jobIds) await until(async () => (await payouts(id)).some((x) => x.kind === "WORKER" && x.status === "PAID" && x.amount_kes === 2912), "worker paid");
+
+    const spend = ok(await emp("GET", "/spending", viewer));
+    assert.deepEqual([spend.totals.jobs, spend.totals.labour, spend.totals.fees, spend.totals.net], [3, 9600, 864, 10464]);
+    assert.equal(spend.bySite[0].name, "Kilimani Heights");
+    const csv = await emp("GET", `/spending?month=${spend.month}&format=csv`, viewer);
+    assert.equal(csv.body.trim().split("\n").length, 4);
+    assert.match(csv.body, /"PO-7781"/);
+    const crewWorkers = ok(await emp("GET", "/workers", owner)).workers;
+    assert.deepEqual(crewWorkers.map((w: any) => [w.done, w.stars]), Array(3).fill([1, 5]));
+
+    assert.equal(ok(await call("GET", "/api/jobs", undefined, mgr.token)).jobs.length, 0, "company bookings stay out of the personal list");
+    ok(await emp("POST", "/", outsider, { name: "Other Builders" }), 201);
+    assert.equal((await emp("GET", `/jobs/${jobIds[0]}`, outsider)).status, 404, "another company can't see them");
+    assert.equal((await emp("GET", `/crews/${crewId}`, outsider)).status, 404);
+  });
+
+  it("cancels a paid crew nobody has accepted yet, refunding the number that paid", async () => {
+    await offDuty("painting");
+    const crew = ok(await emp("POST", "/crews", owner, { serviceId: await painterDay(), size: 2, siteId, quantity: 1, description: "Touch up the show house before Saturday." }), 201).crew;
+    const p = ok(await emp("POST", `/crews/${crew.id}/pay`, owner, { phone: "0712999888" }), 202);
+    assert.equal(p.amount, 2 * 1744);
+    await until(async () => ok(await emp("GET", `/crews/${crew.id}`, owner)).crew.counts.looking === 2, "crew searching");
+    const out = ok(await emp("POST", `/crews/${crew.id}/cancel`, mgr, { reason: "Client moved the date" }));
+    assert.deepEqual([out.cancelled, out.refund, out.kept], [2, 3488, 0]);
+    for (const j of out.crew.jobs) {
+      const r = await until(async () => (await many<{ kind: string; phone: string; amount_kes: number; status: string }>(db, `select kind, phone, amount_kes, status from payouts where job_id = $1`, [j.id])).find((x) => x.status === "PAID"), "refund");
+      assert.deepEqual([r.kind, r.phone, r.amount_kes], ["REFUND", "+254712999888", 1744]);
+    }
+
+    const unpaid = ok(await emp("POST", "/crews", owner, { serviceId: await painterDay(), size: 2, siteId, quantity: 1, description: "Second coat on the boundary wall." }), 201).crew;
+    assert.deepEqual(ok(await emp("POST", `/crews/${unpaid.id}/cancel`, owner)).cancelled, 2);
+    const big = await emp("POST", "/crews", owner, { serviceId: await painterDay(), size: 30, siteId, quantity: 30, description: "Repaint the whole estate, every block." });
+    assert.equal(big.status, 400);
+    assert.match(big.body.error.message, /M-Pesa takes up to KES 250,000/);
+  });
+
+  it("lets the team see companies and pause one", async () => {
+    const list = ok(await call("GET", "/api/admin/employers?q=Kijenge", undefined, await adminToken())).employers;
+    assert.deepEqual([list[0].name, list[0].members, list[0].spent], ["Kijenge Builders Ltd", 3, 10464]);
+    ok(await call("POST", `/api/admin/employers/${list[0].id}/status`, { status: "suspended", reason: "Unpaid invoices dispute" }, await adminToken()));
+    const r = await emp("POST", "/crews", mgr, { serviceId: await painterDay(), size: 1, siteId, quantity: 1, description: "Paint the site office door." });
+    assert.deepEqual([r.status, r.body.error.code], [403, "employer_suspended"]);
+    assert.equal(ok(await emp("GET", "/overview", mgr)).employer.status, "suspended", "the dashboard still opens");
+    ok(await call("POST", `/api/admin/employers/${list[0].id}/status`, { status: "active", reason: "Resolved with the owner" }, await adminToken()));
   });
 });
 

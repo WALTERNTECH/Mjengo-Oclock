@@ -88,6 +88,10 @@ export type JobRow = {
   probation: boolean;
   probation_reviewed_at: Date | null;
   invoice_token: string;
+  employer_id: string | null;
+  site_id: string | null;
+  crew_id: string | null;
+  po_number: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -175,7 +179,8 @@ export type NewJob = {
   clientKey?: string;
 };
 
-export async function createJob(clientId: string, b: NewJob): Promise<JobRow> {
+/** Checks a booking against the service, zone and schedule rules and prices it. */
+export async function prepareJob(b: NewJob) {
   const s = await getSettings();
   const svc = await one<{
     id: string; name: string; category_id: string; pricing: Pricing; rate_kes: number; unit_label: string; min_hours: number; shift_hours: number;
@@ -213,10 +218,6 @@ export async function createJob(clientId: string, b: NewJob): Promise<JobRow> {
     if (scheduled.getTime() < Date.now() + 30 * 60_000) throw badRequest("Pick a time at least 30 minutes from now, or choose As soon as possible", [{ path: "scheduledFor", message: "Too soon" }]);
     if (scheduled.getTime() > Date.now() + 14 * 86_400_000) throw badRequest("Book up to 14 days ahead", [{ path: "scheduledFor", message: "Too far ahead" }]);
   }
-  if (b.clientKey) {
-    const dup = await one<JobRow>(db(), `select * from jobs where client_id = $1 and client_key = $2`, [clientId, b.clientKey]);
-    if (dup) return dup;
-  }
   const qt = quote({
     pricing: svc.pricing,
     rate: svc.rate_kes,
@@ -228,22 +229,41 @@ export async function createJob(clientId: string, b: NewJob): Promise<JobRow> {
     clientFeePct: s.client_fee_pct,
     workerFeePct: s.worker_fee_pct,
   });
-  return db().tx(async (q) => {
-    const j = await one<JobRow>(
-      q,
-      `insert into jobs (ref, client_id, client_key, service_id, service_name, category_id, pricing, rate_kes, hours, base_kes, client_fee_pct, client_fee_kes, total_kes,
-                         worker_fee_pct, address, lat, lng, address_notes, description, scheduled_for, invoice_token,
-                         unit_label, quantity, shift_hours, overtime_hours, overtime_rate_kes, zone)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) returning *`,
-      [
-        shortRef("MJ-"), clientId, b.clientKey ?? null, svc.id, svc.name, svc.category_id, svc.pricing, svc.rate_kes, qt.hours, qt.base, s.client_fee_pct, qt.clientFee, qt.total,
-        s.worker_fee_pct, b.address, b.lat, b.lng, b.addressNotes ?? "", b.description, scheduled, randomToken(),
-        svc.unit_label, qt.quantity, svc.pricing === "shift" ? svc.shift_hours : null, qt.overtimeHours, svc.pricing === "shift" ? svc.overtime_rate_kes : null, svc.zone,
-      ],
-    );
-    await logEvent(q, j!.id, { type: "client", id: clientId }, "job.created", { service: svc.name, total: qt.total, scheduledFor: scheduled, quantity: qt.quantity, overtimeHours: qt.overtimeHours });
-    return j!;
+  return { s, svc, qt, scheduled };
+}
+export type PreparedJob = Awaited<ReturnType<typeof prepareJob>>;
+
+/** The company a booking is made for, when it's booked from the employer dashboard. */
+export type JobOrg = { employerId: string; siteId: string | null; crewId: string | null; poNumber: string | null };
+
+export async function insertJob(q: Q, clientId: string, b: NewJob, p: PreparedJob, org?: JobOrg, clientKey: string | null = b.clientKey ?? null): Promise<JobRow> {
+  const { s, svc, qt, scheduled } = p;
+  const j = await one<JobRow>(
+    q,
+    `insert into jobs (ref, client_id, client_key, service_id, service_name, category_id, pricing, rate_kes, hours, base_kes, client_fee_pct, client_fee_kes, total_kes,
+                       worker_fee_pct, address, lat, lng, address_notes, description, scheduled_for, invoice_token,
+                       unit_label, quantity, shift_hours, overtime_hours, overtime_rate_kes, zone, employer_id, site_id, crew_id, po_number)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31) returning *`,
+    [
+      shortRef("MJ-"), clientId, clientKey, svc.id, svc.name, svc.category_id, svc.pricing, svc.rate_kes, qt.hours, qt.base, s.client_fee_pct, qt.clientFee, qt.total,
+      s.worker_fee_pct, b.address, b.lat, b.lng, b.addressNotes ?? "", b.description, scheduled, randomToken(),
+      svc.unit_label, qt.quantity, svc.pricing === "shift" ? svc.shift_hours : null, qt.overtimeHours, svc.pricing === "shift" ? svc.overtime_rate_kes : null, svc.zone,
+      org?.employerId ?? null, org?.siteId ?? null, org?.crewId ?? null, org?.poNumber ?? null,
+    ],
+  );
+  await logEvent(q, j!.id, { type: "client", id: clientId }, "job.created", {
+    service: svc.name, total: qt.total, scheduledFor: scheduled, quantity: qt.quantity, overtimeHours: qt.overtimeHours, ...(org ? { employer: org.employerId, crew: org.crewId } : {}),
   });
+  return j!;
+}
+
+export async function createJob(clientId: string, b: NewJob, org?: JobOrg): Promise<JobRow> {
+  const p = await prepareJob(b);
+  if (b.clientKey) {
+    const dup = await one<JobRow>(db(), `select * from jobs where client_id = $1 and client_key = $2`, [clientId, b.clientKey]);
+    if (dup) return dup;
+  }
+  return db().tx((q) => insertJob(q, clientId, b, p, org));
 }
 
 /** Sends the M-Pesa prompt for the booking hold: the job price plus the client fee. */
@@ -254,7 +274,7 @@ export async function payHold(clientId: string, jobId: string, phone: string) {
   return startPayment({ userId: clientId, purpose: "JOB_HOLD", jobId: j.id, phone, amount: j.total_kes, accountRef: j.ref.replace("-", ""), description: "Mjengo job" });
 }
 
-export async function onHoldPaid(q: Q, p: PaymentRow, f: Followups) {
+export async function onHoldPaid(q: Q, p: PaymentRow, f: Followups, quiet = false) {
   const s = await settingsInTx(q);
   const j = await lockJob(q, p.job_id);
   if (j.status !== "PENDING_PAYMENT") {
@@ -273,7 +293,7 @@ export async function onHoldPaid(q: Q, p: PaymentRow, f: Followups) {
   if (later) await setStatus(q, j, "SCHEDULED", SYSTEM);
   else await setStatus(q, j, "SEARCHING", SYSTEM, {}, "dispatch_started_at = now(), dispatch_round = dispatch_round + 1");
   const when = j.scheduled_for ? ` for ${whenEAT(j.scheduled_for)}` : "";
-  f.notices.push({
+  if (!quiet) f.notices.push({
     userId: j.client_id,
     n: {
       kind: "job",
@@ -285,6 +305,45 @@ export async function onHoldPaid(q: Q, p: PaymentRow, f: Followups) {
   });
   touch(f, j);
   if (!later) f.then.push(() => offerNext(j.id));
+}
+
+/**
+ * A crew's one M-Pesa prompt was paid. Each job it covered gets its own settled hold record
+ * (so its escrow, refunds and receipts work like a single booking) and is confirmed as if
+ * it had been paid alone. A job cancelled while the prompt was open is refunded its share.
+ */
+export async function onCrewPaid(q: Q, p: PaymentRow, f: Followups) {
+  const shares = (p.meta as { jobs?: { id: string; amount: number }[] }).jobs ?? [];
+  for (const sh of shares) {
+    const child = await one<PaymentRow>(
+      q,
+      `insert into payments (user_id, purpose, job_id, crew_id, phone, amount_kes, account_ref, description, status, driver, mpesa_receipt, result_code, result_desc, meta, completed_at)
+       values ($1, 'JOB_HOLD', $2, $3, $4, $5, $6, 'Mjengo crew', 'SUCCESS', $7, $8, $9, $10, $11, now()) returning *`,
+      [p.user_id, sh.id, p.crew_id, p.phone, sh.amount, p.account_ref, p.driver, p.mpesa_receipt, p.result_code, p.result_desc, JSON.stringify({ crewPayment: p.id })],
+    );
+    await onHoldPaid(q, child!, f, shares.length > 1);
+  }
+  if (shares.length > 1) {
+    // One notice for the crew rather than one per worker.
+    const c = await one<{ ref: string; service_name: string; trade: string; scheduled_for: Date | null; later: boolean }>(
+      q,
+      `select c.ref, c.service_name, cat.trade, min(j.scheduled_for) as scheduled_for, bool_or(j.status = 'SCHEDULED') as later
+         from crews c join jobs j on j.crew_id = c.id join categories cat on cat.id = j.category_id where c.id = $1 group by c.id, cat.trade`,
+      [p.crew_id],
+    );
+    const when = c!.scheduled_for ? ` for ${whenEAT(c!.scheduled_for)}` : "";
+    const plural = c!.trade.endsWith("s") ? c!.trade : `${c!.trade}s`;
+    f.notices.push({
+      userId: p.user_id,
+      n: {
+        kind: "job",
+        title: `Crew ${c!.ref} confirmed`,
+        body: `${shares.length} × ${c!.service_name}${when} · ${kes(p.amount_kes)} held until the work is approved`,
+        link: `/employer/crews/${p.crew_id}`,
+        sms: `Mjengo O'clock: crew ${c!.ref} confirmed - ${shares.length} × ${c!.service_name}${when}. ${kes(p.amount_kes)} is held safely until you approve the work. ${c!.later ? `We'll assign ${shares.length} ${plural} before then.` : `Finding ${shares.length} ${plural} now.`} ${link(`/employer/crews/${p.crew_id}`)}`,
+      },
+    });
+  }
 }
 
 // Settings without a second connection: inside a PGlite transaction db() would deadlock.

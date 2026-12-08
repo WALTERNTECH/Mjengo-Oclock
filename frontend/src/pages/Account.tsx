@@ -1,4 +1,4 @@
-import { LogOut, MapPin, Phone, ShieldCheck, Trash2, User } from "lucide-react";
+import { Building2, ChevronRight, LogOut, MapPin, Phone, ShieldCheck, Trash2, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { api, errorMessage, fieldErrors } from "../api/client";
@@ -70,6 +70,25 @@ export default function Account() {
             Save
           </Button>
         </div>
+      </Section>
+
+      <Section title="Company account">
+        <Link to="/employer" className="card row g-12 company-link">
+          <span className="cat-icon" style={{ width: 40, height: 40, borderRadius: 10 }}>
+            <Building2 size={20} />
+          </span>
+          <span className="grow stack g-2">
+            <b>{me.employer ? me.employer.name : me.employerInvites ? "A company has added you" : "Hiring for a company?"}</b>
+            <span className="small muted">
+              {me.employer
+                ? "Open the employer dashboard: crews, sites, workers and spending"
+                : me.employerInvites
+                  ? "Open the employer dashboard to join"
+                  : "Book crews of up to 30 workers with one payment, save sites and track spending"}
+            </span>
+          </span>
+          <ChevronRight size={18} className="muted" />
+        </Link>
       </Section>
 
       <Section title="Primary location">

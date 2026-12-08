@@ -484,4 +484,85 @@ insert into job_leases (name) values ('dispatch'), ('housekeeping');
 ${rls(["live_events", "job_leases"])}
 `,
   },
+  {
+    // Employer accounts (PRD Phase 2, enterprise): a company with a team, saved sites, and
+    // crews — several workers of one trade booked together and paid with one M-Pesa prompt.
+    // Each worker in a crew is still an ordinary job with its own escrow, so dispatch,
+    // approval, refunds and payouts work as they do for one booking.
+    id: "005_employers",
+    sql: `
+create table employers (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  kra_pin text,
+  billing_email text,
+  status text not null default 'active' check (status in ('active','suspended')),
+  created_by uuid not null references users(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table employer_members (
+  id uuid primary key default gen_random_uuid(),
+  employer_id uuid not null references employers(id) on delete cascade,
+  phone text not null,
+  user_id uuid references users(id) on delete cascade,
+  role text not null check (role in ('owner','manager','viewer')),
+  invited_by uuid references users(id),
+  created_at timestamptz not null default now(),
+  joined_at timestamptz,
+  unique (employer_id, phone)
+);
+-- One company per person.
+create unique index employer_members_user_idx on employer_members (user_id) where user_id is not null;
+create index employer_members_phone_idx on employer_members (phone) where user_id is null;
+
+create table employer_sites (
+  id uuid primary key default gen_random_uuid(),
+  employer_id uuid not null references employers(id) on delete cascade,
+  name text not null,
+  address text not null,
+  lat double precision not null,
+  lng double precision not null,
+  notes text not null default '',
+  archived_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index employer_sites_idx on employer_sites (employer_id);
+
+create table crews (
+  id uuid primary key default gen_random_uuid(),
+  ref text not null unique,
+  employer_id uuid not null references employers(id),
+  site_id uuid references employer_sites(id),
+  service_id uuid references services(id),
+  service_name text not null,
+  size int not null check (size between 1 and 30),
+  booked_by uuid not null references users(id),
+  total_kes int not null,
+  po_number text,
+  client_key text,
+  created_at timestamptz not null default now(),
+  unique (employer_id, client_key)
+);
+create index crews_employer_idx on crews (employer_id, created_at desc);
+
+alter table jobs add column employer_id uuid references employers(id);
+alter table jobs add column site_id uuid references employer_sites(id);
+alter table jobs add column crew_id uuid references crews(id);
+alter table jobs add column po_number text;
+create index jobs_employer_idx on jobs (employer_id, created_at desc) where employer_id is not null;
+create index jobs_crew_idx on jobs (crew_id) where crew_id is not null;
+
+-- A crew is paid with one prompt; on success each job gets its own settled hold record.
+alter table payments alter column job_id drop not null;
+alter table payments add column crew_id uuid references crews(id);
+alter table payments drop constraint payments_purpose_check;
+alter table payments add constraint payments_purpose_check check (purpose in ('JOB_HOLD','JOB_EXTRA','JOB_TIP','CREW_HOLD'));
+alter table payments add constraint payments_target_check check (job_id is not null or crew_id is not null);
+create index payments_crew on payments (crew_id) where crew_id is not null;
+
+${rls(["employers", "employer_members", "employer_sites", "crews"])}
+`,
+  },
 ];

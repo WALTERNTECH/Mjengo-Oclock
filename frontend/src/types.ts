@@ -10,6 +10,10 @@ export type Me = {
   workerStatus: WorkerStatus | null;
   unread: number;
   activeJobId: string | null;
+  /** The company account this person is on, if any. */
+  employer: { name: string } | null;
+  /** Companies that have added this number and are waiting for them to join. */
+  employerInvites: number;
   createdAt: string;
 };
 

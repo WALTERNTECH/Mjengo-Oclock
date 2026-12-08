@@ -1,0 +1,267 @@
+/* The employer dashboard: the operations console's frame (admin.css) plus the few things
+   only a company needs — crew progress, the booking form with its price summary, the month
+   chart, the role key and a print view for monthly statements. */
+
+/* ================================================================= start */
+.auth-card.wide {
+  max-width: 560px;
+}
+.emp-invite {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.emp-invite .ic {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+.emp-invite .ic svg {
+  width: 18px;
+  height: 18px;
+}
+.emp-invite b {
+  display: block;
+}
+.emp-invite small {
+  color: var(--muted);
+}
+.emp-points {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.emp-points li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.emp-points svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--green);
+}
+
+.console .grid-2,
+.auth .grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.console .narrow {
+  max-width: 760px;
+}
+.console .row.end {
+  justify-content: flex-end;
+}
+.topbar-book {
+  white-space: nowrap;
+}
+
+/* ================================================================= crews */
+.crew-progress {
+  display: grid;
+  gap: 6px;
+  min-width: 150px;
+}
+.crew-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  border-radius: 99px;
+  overflow: hidden;
+  background: var(--soft-2);
+}
+.crew-bar i {
+  display: block;
+  min-width: 6px;
+}
+.crew-bar .unpaid {
+  background: var(--red);
+}
+.crew-bar .scheduled {
+  background: var(--info);
+  opacity: 0.45;
+}
+.crew-bar .looking {
+  background: var(--amber);
+}
+.crew-bar .working {
+  background: var(--green);
+}
+.crew-bar .finished {
+  background: var(--info);
+}
+.crew-bar .closed {
+  background: var(--ink);
+}
+.crew-bar .cancelled {
+  background: var(--line-strong);
+}
+
+/* ================================================================= month chart */
+.bars.months {
+  gap: 8px;
+}
+.bars.months .bar {
+  max-width: 44px;
+  background: var(--line-strong);
+}
+.bars.months .bar.now {
+  background: var(--green);
+}
+.bars.months .bar-slot:hover .bar {
+  background: var(--green-hover);
+}
+.chart-axis.months {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 8px;
+  text-align: center;
+}
+
+/* ================================================================= book a crew */
+.book-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+.book-sum {
+  position: sticky;
+  top: 84px;
+}
+.sum-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.sum-total {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.trade-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trade-pick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.trade-pick button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+@media (hover: hover) {
+  .trade-pick button:hover:not([aria-pressed="true"]) {
+    border-color: var(--line-strong);
+  }
+}
+
+/* ================================================================= team */
+.role-key {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.role-key > div {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+}
+.role-key span {
+  color: var(--muted);
+}
+
+/* ================================================================= phone */
+@media (max-width: 960px) {
+  .book-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .book-sum {
+    position: static;
+  }
+}
+@media (max-width: 640px) {
+  .console .grid-2,
+  .auth .grid-2,
+  .role-key {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .topbar-book span {
+    display: none;
+  }
+  .topbar-book {
+    padding-inline: 10px;
+  }
+  .emp-invite {
+    flex-wrap: wrap;
+  }
+  .emp-invite .grow {
+    flex-basis: calc(100% - 48px);
+  }
+}
+
+/* ================================================================= statements */
+@media print {
+  .console .side,
+  .console .topbar,
+  .console-bg,
+  .side-scrim,
+  .statement .admin-head-a,
+  .statement .chart button {
+    display: none !important;
+  }
+  .console {
+    display: block;
+    background: #fff;
+  }
+  .console .content {
+    padding: 0;
+    max-width: none;
+    animation: none;
+  }
+  .statement .dcard,
+  .statement .kpi,
+  .statement .chart,
+  .statement .table-wrap {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+}

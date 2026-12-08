@@ -12,6 +12,7 @@ import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 import { adminRouter } from "./routes/admin.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { catalogRouter } from "./routes/catalog.routes.js";
+import { employerRouter } from "./routes/employer.routes.js";
 import { jobsRouter } from "./routes/jobs.routes.js";
 import { meRouter } from "./routes/me.routes.js";
 import { invoiceRouter, mediaRouter, metricsRouter, notificationsRouter, safetyRouter } from "./routes/misc.routes.js";
@@ -111,6 +112,7 @@ export function createApp() {
   app.use("/api/me", meRouter);
   app.use("/api", catalogRouter);
   app.use("/api/jobs", jobsRouter);
+  app.use("/api/employer", employerRouter);
   app.use("/api/worker", workerRouter);
   app.use("/api/mpesa", mpesaRouter);
   app.use("/api/media", mediaRouter);

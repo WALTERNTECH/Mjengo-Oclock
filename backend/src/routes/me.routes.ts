@@ -17,7 +17,9 @@ export async function meView(id: string) {
     `select u.id, u.phone, u.full_name, u.email, u.home_label, u.home_lat, u.home_lng, u.emergency_name, u.emergency_phone,
             u.terms_accepted_at, u.location_consent_at, u.created_at, w.status as worker_status,
             (select count(*)::int from notifications n where n.user_id = u.id and n.read_at is null) as unread,
-            (select j.id from jobs j where j.client_id = u.id and j.status in ('SCHEDULED','SEARCHING','UNASSIGNED','ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS','COMPLETED','DISPUTED')
+            (select e.name from employer_members m join employers e on e.id = m.employer_id where m.user_id = u.id) as employer_name,
+            (select count(*)::int from employer_members m where m.phone = u.phone and m.user_id is null) as employer_invites,
+            (select j.id from jobs j where j.client_id = u.id and j.employer_id is null and j.status in ('SCHEDULED','SEARCHING','UNASSIGNED','ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS','COMPLETED','DISPUTED')
               order by j.created_at desc limit 1) as active_job_id
        from users u left join worker_profiles w on w.user_id = u.id where u.id = $1`,
     [id],
@@ -35,6 +37,8 @@ export async function meView(id: string) {
     workerStatus: u.worker_status,
     unread: u.unread,
     activeJobId: u.active_job_id,
+    employer: u.employer_name ? { name: u.employer_name } : null,
+    employerInvites: u.employer_invites,
     createdAt: u.created_at,
   };
 }

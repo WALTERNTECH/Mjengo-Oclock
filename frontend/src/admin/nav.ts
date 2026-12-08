@@ -1,4 +1,4 @@
-import { Bell, Gauge, IdCard, LayoutGrid, MessageSquare, Receipt, ScrollText, Settings, ShieldAlert, Siren, Tags, UserCog, Users, Wallet, Briefcase, ClipboardList, HardHat, Coins, Cog, type LucideIcon } from "lucide-react";
+import { Bell, Building2, Gauge, IdCard, LayoutGrid, MessageSquare, Receipt, ScrollText, Settings, ShieldAlert, Siren, Tags, UserCog, Users, Wallet, Briefcase, ClipboardList, HardHat, Coins, Cog, type LucideIcon } from "lucide-react";
 
 // The console's menu: Dashboard first, then groups that open like dropdowns. Each item lists
 // the admin roles that may use it (owner sees everything); others are left out.
@@ -30,6 +30,7 @@ export const GROUPS: NavGroup[] = [
       { to: "/admin/jobs", label: "Jobs", icon: ClipboardList, badge: "jobs" },
       { to: "/admin/workers", label: "Workers", icon: HardHat, badge: "workers" },
       { to: "/admin/people", label: "Clients and accounts", icon: Users },
+      { to: "/admin/companies", label: "Companies", icon: Building2 },
     ],
   },
   {

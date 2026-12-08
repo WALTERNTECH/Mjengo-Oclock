@@ -61,6 +61,21 @@ export type Place = { label: string; detail: string; lat: number; lng: number };
 const cache = new Map<string, { at: number; places: Place[] }>();
 const UA = "MjengoOclock/1.0 (+https://github.com/WALTERNTECH/Mjengo-Oclock)";
 
+// Photon is free and keyless but sometimes stops answering. After a failure, skip it for a
+// minute so each keystroke reports "unavailable" at once instead of waiting out the timeout.
+let photonDownUntil = 0;
+async function photon<T>(url: string | URL): Promise<T> {
+  if (Date.now() < photonDownUntil) throw new Error("photon is not answering");
+  try {
+    const r = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(6_000) });
+    if (!r.ok) throw new Error(`photon ${r.status}`);
+    return (await r.json()) as T;
+  } catch (e) {
+    photonDownUntil = Date.now() + 60_000;
+    throw e;
+  }
+}
+
 function remember(key: string, places: Place[]) {
   if (cache.size > 500) cache.delete(cache.keys().next().value!);
   cache.set(key, { at: Date.now(), places });
@@ -85,8 +100,7 @@ export async function searchPlaces(q: string, near: Point = NAIROBI, scope: "nai
   const u = new URL("https://photon.komoot.io/api/");
   // Biased to Nairobi, and kept inside the wider metro area unless the search is Kenya-wide.
   u.search = new URLSearchParams({ q, lat: String(near.lat), lon: String(near.lng), limit: "8", lang: "en", bbox: scope === "kenya" ? KENYA_BBOX : "36.55,-1.55,37.20,-1.00" }).toString();
-  const r = await fetch(u, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(6_000) });
-  const j = (await r.json()) as { features?: PhotonFeature[] };
+  const j = await photon<{ features?: PhotonFeature[] }>(u);
   return remember(key, dedupe((j.features ?? []).map(photonPlace)).slice(0, 6));
 }
 
@@ -103,8 +117,7 @@ export async function reversePlace(p: Point): Promise<Place | null> {
     const f = j.features?.[0];
     return remember(key, f ? [{ label: f.properties.name ?? "", detail: f.properties.place_formatted ?? "", ...p }] : [])[0] ?? null;
   }
-  const r = await fetch(`https://photon.komoot.io/reverse?lat=${p.lat}&lon=${p.lng}&lang=en&limit=1`, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(6_000) });
-  const j = (await r.json()) as { features?: PhotonFeature[] };
+  const j = await photon<{ features?: PhotonFeature[] }>(`https://photon.komoot.io/reverse?lat=${p.lat}&lon=${p.lng}&lang=en&limit=1`);
   const f = j.features?.[0];
   return remember(key, f ? [{ ...photonPlace(f), ...p }] : [])[0] ?? null;
 }

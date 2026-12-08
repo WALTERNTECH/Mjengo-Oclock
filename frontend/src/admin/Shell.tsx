@@ -7,6 +7,7 @@ import type { AdminMe } from "./Admin";
 import { adminApi } from "./api";
 import { badgesFrom, LiveProvider, useLive, type Badge } from "./live";
 import { allowed, DASHBOARD, findCurrent, GROUPS, type NavGroup } from "./nav";
+import { useTableLabels } from "../console/kit";
 
 // The console frame. Desktop: a sidebar with Dashboard first and groups that open like
 // dropdowns, and a top bar with the page's place, "Jump to", alerts and the account menu.
@@ -68,32 +69,6 @@ function Frame({ me, onSignOut, children }: { me: AdminMe; onSignOut: () => void
       <Jump open={jump} onClose={() => setJump(false)} groups={groups} />
     </div>
   );
-}
-
-/**
- * On a phone a table becomes a list of cards: each cell shows its column name. Pages write
- * plain tables, so the labels are copied from each table's header here.
- */
-function useTableLabels(root: React.RefObject<HTMLElement | null>) {
-  useEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const label = () => {
-      for (const t of el.querySelectorAll<HTMLTableElement>("table.data")) {
-        const heads = [...t.querySelectorAll("thead th")].map((th) => th.textContent?.trim() ?? "");
-        for (const tr of t.querySelectorAll("tbody tr")) {
-          [...tr.children].forEach((td, i) => {
-            const want = heads[i] ?? "";
-            if (td.getAttribute("data-label") !== want) td.setAttribute("data-label", want);
-          });
-        }
-      }
-    };
-    label();
-    const mo = new MutationObserver(label);
-    mo.observe(el, { childList: true, subtree: true });
-    return () => mo.disconnect();
-  });
 }
 
 function BadgeView({ b }: { b?: Badge }) {

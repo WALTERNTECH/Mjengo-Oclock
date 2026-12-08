@@ -6,7 +6,7 @@ import { Mark } from "../components/Logo";
 import { Button, Input, Spinner } from "../components/ui";
 import { adminApi, adminToken, setOnExpired, useAdmin } from "./api";
 import { Shell } from "./Shell";
-import { Alerts, Audit, Disputes, JobDetail, Jobs, Overview, Payments, Payouts, Rates, Reports, SettingsPage, Sms, Team, UsersPage, WorkerDetail, Workers } from "./pages";
+import { Alerts, Audit, Companies, Disputes, JobDetail, Jobs, Overview, Payments, Payouts, Rates, Reports, SettingsPage, Sms, Team, UsersPage, WorkerDetail, Workers } from "./pages";
 
 export type AdminMe = { id: string; email: string; name: string; role: "owner" | "admin" | "ops" | "finance" };
 type Enrol = { secret: string; uri: string; qr: string };
@@ -146,6 +146,7 @@ function Console({ me, onSignOut }: { me: AdminMe; onSignOut: () => void }) {
         <Route path="disputes" element={<Disputes />} />
         <Route path="reports" element={<Reports />} />
         <Route path="people" element={<UsersPage />} />
+        <Route path="companies" element={<Companies />} />
         <Route path="rates" element={<Rates />} />
         <Route path="payments" element={<Payments />} />
         <Route path="payouts" element={<Payouts />} />

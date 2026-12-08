@@ -20,6 +20,7 @@ const WorkJob = lazy(() => import("./pages/work/WorkJob"));
 const Earnings = lazy(() => import("./pages/work/Earnings").then((m) => ({ default: m.Earnings })));
 const WorkHistory = lazy(() => import("./pages/work/Earnings").then((m) => ({ default: m.WorkHistory })));
 const Admin = lazy(() => import("./admin/Admin"));
+const Employer = lazy(() => import("./employer/Employer"));
 
 const Loading = () => (
   <div style={{ padding: 16 }}>
@@ -42,6 +43,7 @@ export default function App() {
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/admin/*" element={<Admin />} />
+          <Route path="/employer/*" element={<Employer />} />
           <Route element={<Layout />}>
             <Route index element={<Home />} />
             <Route path="book/:category" element={<Book />} />

@@ -8,111 +8,10 @@ import { ago, dateTime, kes, prettyPhone, STATUS_LABEL } from "../lib/format";
 import type { JobStatus } from "../types";
 import type { AdminMe } from "./Admin";
 import { adminApi, download, useAdmin } from "./api";
+import { Card, ConfirmSheet, Delta, Head, Loading, Spark, Tabs, useRun } from "../console/kit";
 
 type Row = Record<string, any>;
 
-function Head({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="admin-head">
-      <div className="admin-head-t">
-        <h1>{title}</h1>
-        {sub ? <p>{sub}</p> : null}
-      </div>
-      {children ? <div className="admin-head-a">{children}</div> : null}
-    </div>
-  );
-}
-
-/** Filter tabs. On a phone they fold into one dropdown instead of a wrapping row. */
-function Tabs<T extends string>({ value, onChange, options, label = "Show" }: { value: T; onChange: (v: T) => void; options: [T, string][]; label?: string }) {
-  return (
-    <>
-      <div className="tabs" role="group" aria-label={label}>
-        {options.map(([v, l]) => (
-          <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}>
-            {l}
-          </button>
-        ))}
-      </div>
-      <label className="tabs-select">
-        <span>{label}</span>
-        <select className="select" value={value} onChange={(e) => onChange(e.target.value as T)}>
-          {options.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
-      </label>
-    </>
-  );
-}
-
-function useRun() {
-  const toast = useToast();
-  const [busy, setBusy] = useState("");
-  const run = async (key: string, fn: () => Promise<unknown>, ok?: string) => {
-    setBusy(key);
-    try {
-      await fn();
-      if (ok) toast(ok, "ok");
-      return true;
-    } catch (e) {
-      toast(errorMessage(e), "error");
-      return false;
-    } finally {
-      setBusy("");
-    }
-  };
-  return { busy, run };
-}
-
-const Loading = () => <Skeleton h={240} />;
-
-/** A confirmation dialog for actions that change someone's access; on a phone it rises from the bottom. */
-function ConfirmSheet({
-  open,
-  title,
-  body,
-  reasonLabel,
-  confirmLabel,
-  danger,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  open: boolean;
-  title: string;
-  body?: ReactNode;
-  reasonLabel?: string;
-  confirmLabel: string;
-  danger?: boolean;
-  busy?: boolean;
-  onCancel: () => void;
-  onConfirm: (reason: string) => void;
-}) {
-  const [reason, setReason] = useState("");
-  useEffect(() => {
-    if (open) setReason("");
-  }, [open]);
-  const needs = Boolean(reasonLabel);
-  return (
-    <Sheet open={open} onClose={() => !busy && onCancel()} title={title}>
-      <div className="stack g-16">
-        {body ? <div className="small">{body}</div> : null}
-        {needs && <Textarea label={reasonLabel} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} autoFocus />}
-        <div className="sheet-actions">
-          <Button block onClick={onCancel} disabled={busy}>
-            Keep as it is
-          </Button>
-          <Button block variant={danger ? "danger" : "primary"} loading={busy} disabled={needs && reason.trim().length < 5} onClick={() => onConfirm(reason.trim())}>
-            {confirmLabel}
-          </Button>
-        </div>
-      </div>
-    </Sheet>
-  );
-}
 
 // ——— Overview ———
 
@@ -163,47 +62,6 @@ const ACTIVITY: Record<string, string> = {
   "report.raised": "Problem reported",
   "escrow.settled": "Escrow settled",
 };
-
-function Delta({ now, prev, label }: { now: number; prev: number; label: string }) {
-  if (!prev && !now) return <span>{label}</span>;
-  const up = now >= prev;
-  const pctv = prev ? Math.round(((now - prev) / prev) * 100) : null;
-  return (
-    <>
-      <span className={`delta-chip ${now === prev ? "" : up ? "up" : "down"}`}>{now === prev ? "Same" : pctv == null ? "New" : `${up ? "+" : ""}${pctv}%`}</span>
-      <span>{label}</span>
-    </>
-  );
-}
-
-/** A 14-day line of bookings: muted, with today's point in the accent colour. */
-function Spark({ values }: { values: number[] }) {
-  if (values.length < 2) return null;
-  const max = Math.max(1, ...values);
-  const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${30 - (v / max) * 26}`);
-  const last = pts[pts.length - 1].split(",");
-  return (
-    <svg className="spark" viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={pts.join(" ")} fill="none" stroke="var(--faint)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-      <circle cx={last[0]} cy={last[1]} r="2.2" fill="var(--accent)" />
-    </svg>
-  );
-}
-
-function Card({ title, sub, action, children, className = "" }: { title: ReactNode; sub?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <section className={`dcard ${className}`}>
-      <div className="dcard-head">
-        <div>
-          <h2>{title}</h2>
-          {sub ? <span className="sub">{sub}</span> : null}
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 export function Overview({ me }: { me: AdminMe }) {
   const [days, setDays] = useState("30");
@@ -936,6 +794,19 @@ export function JobDetail({ me }: { me: AdminMe }) {
             <span>
               {j.client_name} · {prettyPhone(j.client_phone)}
             </span>
+            {j.employer_name ? (
+              <>
+                <span>Company</span>
+                <span>
+                  <Link className="link" to={`/admin/companies?q=${encodeURIComponent(j.employer_name)}`}>
+                    {j.employer_name}
+                  </Link>
+                  {j.crew_ref ? ` · crew ${j.crew_ref} of ${j.crew_size}` : ""}
+                  {j.site_name ? ` · ${j.site_name}` : ""}
+                  {j.po_number ? ` · PO ${j.po_number}` : ""}
+                </span>
+              </>
+            ) : null}
             <span>Worker</span>
             <span>
               {j.worker_id ? (
@@ -1303,11 +1174,15 @@ export function Payments() {
                 <tr key={p.id}>
                   <td className="small nowrap">{dateTime(p.created_at)}</td>
                   <td>
-                    <Link className="link" to={`/admin/jobs/${p.job_id}`}>
-                      {p.ref}
-                    </Link>
+                    {p.job_id ? (
+                      <Link className="link" to={`/admin/jobs/${p.job_id}`}>
+                        {p.ref}
+                      </Link>
+                    ) : (
+                      p.ref
+                    )}
                   </td>
-                  <td className="small">{p.purpose === "JOB_HOLD" ? "Booking hold" : p.purpose === "JOB_EXTRA" ? "Extra" : "Tip"}</td>
+                  <td className="small">{p.purpose === "JOB_HOLD" ? (p.meta?.crewPayment ? "Crew hold (share)" : "Booking hold") : p.purpose === "CREW_HOLD" ? "Crew prompt" : p.purpose === "JOB_EXTRA" ? "Extra" : "Tip"}</td>
                   <td className="small">
                     {p.full_name}
                     <div className="tiny muted">{prettyPhone(p.phone)}</div>
@@ -1692,6 +1567,87 @@ export function SettingsPage({ me }: { me: AdminMe }) {
 }
 
 // ——— People, SMS, team, audit ———
+
+export function Companies() {
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const { data, reload } = useAdmin<{ employers: Row[] }>(`/employers?q=${encodeURIComponent(q)}`);
+  const { busy, run } = useRun();
+  const [target, setTarget] = useState<Row | null>(null);
+  return (
+    <div className="stack g-16">
+      <Head title="Companies" sub="Employer accounts: construction firms booking crews from their own dashboard.">
+        <div className="head-search">
+          <Input placeholder="Search name, KRA PIN or owner phone" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+      </Head>
+      {!data ? (
+        <Loading />
+      ) : !data.employers.length ? (
+        <Notice>No company accounts{q ? " match" : " yet"}.</Notice>
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Owner</th>
+                <th className="num">Team</th>
+                <th className="num">Sites</th>
+                <th className="num">Crews</th>
+                <th className="num">Open jobs</th>
+                <th className="num">Spent</th>
+                <th>Last booking</th>
+                <th>Account</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.employers.map((e) => (
+                <tr key={e.id}>
+                  <td>
+                    <div className="strong">{e.name}</div>
+                    <div className="tiny muted">
+                      {e.kra_pin ?? "No KRA PIN"}
+                      {e.billing_email ? ` · ${e.billing_email}` : ""} · since {dateTime(e.created_at)}
+                    </div>
+                  </td>
+                  <td className="small">
+                    {e.owner_name}
+                    <div className="tiny muted">{prettyPhone(e.owner_phone)}</div>
+                  </td>
+                  <td className="num">{e.members}</td>
+                  <td className="num">{e.sites}</td>
+                  <td className="num">{e.crews}</td>
+                  <td className="num">{e.open}</td>
+                  <td className="num">{kes(e.spent)}</td>
+                  <td className="small muted">{e.last_booking ? dateTime(e.last_booking) : "—"}</td>
+                  <td>
+                    <Button size="sm" variant={e.status === "active" ? "danger" : "outline"} loading={busy === e.id} onClick={() => setTarget(e)}>
+                      {e.status === "active" ? "Pause" : "Restore"}
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ConfirmSheet
+        open={Boolean(target)}
+        title={target?.status === "active" ? `Pause ${target?.name}?` : `Restore ${target?.name}?`}
+        body={target?.status === "active" ? "The team can still sign in and see everything, and work already booked carries on, but nobody can book or pay for new crews." : "The team can book again straight away."}
+        reasonLabel="Reason (kept in the audit log)"
+        confirmLabel={target?.status === "active" ? "Pause" : "Restore"}
+        danger={target?.status === "active"}
+        busy={Boolean(target && busy === target.id)}
+        onCancel={() => setTarget(null)}
+        onConfirm={(reason) =>
+          void run(target!.id, () => adminApi.post(`/employers/${target!.id}/status`, { status: target!.status === "active" ? "suspended" : "active", reason }).then(reload), "Updated").then((done) => done && setTarget(null))
+        }
+      />
+    </div>
+  );
+}
 
 export function UsersPage() {
   const [params] = useSearchParams();

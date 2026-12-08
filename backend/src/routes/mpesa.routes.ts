@@ -14,7 +14,14 @@ export const mpesaRouter = Router();
 mpesaRouter.get("/payments/:id", requireAuth, async (req, res) => {
   if (!z.uuid().safeParse(req.params.id).success) throw notFound("Payment not found");
   const p = await one<PaymentRow>(db(), `select * from payments where id = $1`, [req.params.id]);
-  if (!p || p.user_id !== req.user!.id) throw notFound("Payment not found");
+  // Company payments can be followed by anyone on the team (one manager may pay for another's booking).
+  const team = async () =>
+    one(
+      db(),
+      `select 1 from employer_members m join jobs j on j.employer_id = m.employer_id where m.user_id = $1 and (j.id = $2 or j.crew_id = $3) limit 1`,
+      [req.user!.id, p!.job_id, p!.crew_id],
+    );
+  if (!p || (p.user_id !== req.user!.id && !(await team()))) throw notFound("Payment not found");
   res.json({ payment: publicPayment(p) });
 });
 

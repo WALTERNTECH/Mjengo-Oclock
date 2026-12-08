@@ -369,10 +369,12 @@ adminRouter.get("/jobs", any, async (req, res) => {
 
 adminRouter.get("/jobs/:id", any, async (req, res) => {
   const id = uuidParam(req.params.id);
-  const j = await one<JobRow & { client_name: string; client_phone: string; worker_name: string | null; worker_phone: string | null }>(
+  const j = await one<JobRow & { client_name: string; client_phone: string; worker_name: string | null; worker_phone: string | null; employer_name: string | null; crew_ref: string | null; crew_size: number | null; site_name: string | null }>(
     db(),
-    `select j.*, c.full_name as client_name, c.phone as client_phone, w.full_name as worker_name, w.phone as worker_phone
-       from jobs j join users c on c.id = j.client_id left join users w on w.id = j.worker_id where j.id = $1`,
+    `select j.*, c.full_name as client_name, c.phone as client_phone, w.full_name as worker_name, w.phone as worker_phone,
+            e.name as employer_name, cr.ref as crew_ref, cr.size as crew_size, st.name as site_name
+       from jobs j join users c on c.id = j.client_id left join users w on w.id = j.worker_id
+            left join employers e on e.id = j.employer_id left join crews cr on cr.id = j.crew_id left join employer_sites st on st.id = j.site_id where j.id = $1`,
     [id],
   );
   if (!j) throw notFound("Job not found");
@@ -493,8 +495,9 @@ adminRouter.get("/payments", finance, async (req, res) => {
   const status = String(req.query.status ?? "");
   const rows = await many(
     db(),
-    `select p.id, p.purpose, p.amount_kes, p.status, p.phone, p.mpesa_receipt, p.result_desc, p.driver, p.created_at, p.completed_at, p.meta, j.ref, j.id as job_id, u.full_name
-       from payments p join jobs j on j.id = p.job_id join users u on u.id = p.user_id where ($1 = '' or p.status = $1) order by p.created_at desc limit 500`,
+    `select p.id, p.purpose, p.amount_kes, p.status, p.phone, p.mpesa_receipt, p.result_desc, p.driver, p.created_at, p.completed_at, p.meta, coalesce(j.ref, cr.ref) as ref, j.id as job_id, u.full_name
+       from payments p left join jobs j on j.id = p.job_id left join crews cr on cr.id = p.crew_id join users u on u.id = p.user_id
+      where ($1 = '' or p.status = $1) and not (p.purpose = 'CREW_HOLD' and p.status = 'SUCCESS') order by p.created_at desc limit 500`,
     [status],
   );
   if (req.query.format === "csv") {
@@ -683,6 +686,37 @@ adminRouter.post("/users/:id/status", ops, async (req, res) => {
   if (!r) throw notFound("User not found");
   if (b.status === "suspended") await db().query(`update worker_profiles set available = false where user_id = $1`, [id]);
   await audit(req, `user.${b.status}`, "user", id, b);
+  res.json({ ok: true });
+});
+
+// ——— Employer accounts ———
+
+adminRouter.get("/employers", any, async (req, res) => {
+  const q = String(req.query.q ?? "").trim();
+  const rows = await many(
+    db(),
+    `select e.id, e.name, e.kra_pin, e.billing_email, e.status, e.created_at, o.full_name as owner_name, o.phone as owner_phone,
+            (select count(*) from employer_members m where m.employer_id = e.id and m.user_id is not null)::int as members,
+            (select count(*) from employer_sites s where s.employer_id = e.id and s.archived_at is null)::int as sites,
+            (select count(*) from crews c where c.employer_id = e.id)::int as crews,
+            (select count(*) from jobs j where j.employer_id = e.id and j.paid_kes > 0)::int as jobs,
+            (select count(*) from jobs j where j.employer_id = e.id and j.status in ('SCHEDULED','SEARCHING','UNASSIGNED','ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS','COMPLETED','DISPUTED'))::int as open,
+            (select coalesce(sum(j.paid_kes + j.tip_kes - coalesce(j.refund_kes, 0)), 0) from jobs j where j.employer_id = e.id)::int as spent,
+            (select max(j.created_at) from jobs j where j.employer_id = e.id) as last_booking
+       from employers e join users o on o.id = e.created_by
+      where ($1 = '' or e.name ilike '%' || $1 || '%' or e.kra_pin ilike '%' || $1 || '%' or o.phone like '%' || $1 || '%')
+      order by e.created_at desc limit 200`,
+    [q],
+  );
+  res.json({ employers: rows });
+});
+
+adminRouter.post("/employers/:id/status", ops, async (req, res) => {
+  const id = uuidParam(req.params.id);
+  const b = z.object({ status: z.enum(["active", "suspended"]), reason: z.string().trim().min(5, "Give a reason").max(300) }).parse(req.body);
+  const r = await one(db(), `update employers set status = $2, updated_at = now() where id = $1 returning id`, [id, b.status]);
+  if (!r) throw notFound("Company not found");
+  await audit(req, `employer.${b.status}`, "employer", id, b);
   res.json({ ok: true });
 });
 

@@ -10,6 +10,8 @@ import { Button, Notice } from "./ui";
 
 export type PickedAddress = { label: string; lat: number; lng: number };
 
+const DOWN = "Address search isn't responding right now. Tap the map where the work is instead.";
+
 export function AddressPicker({
   value,
   onChange,
@@ -29,6 +31,8 @@ export function AddressPicker({
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // Search is down (the geocoder timed out): open the map so a pin can still be dropped.
+  const [down, setDown] = useState(false);
   const seq = useRef(0);
 
   useEffect(() => {
@@ -44,10 +48,14 @@ export function AddressPicker({
         const r = await api.get<{ places: Place[]; unavailable?: boolean }>("/geo/search", { params: { q: text, scope, ...(value ? { lat: value.lat, lng: value.lng } : {}) } });
         if (n === seq.current) {
           setResults(r.data.places);
-          setMsg(r.data.unavailable ? "Address search isn't responding. Move the pin on the map instead." : r.data.places.length ? null : "No matches. Try a road, estate or building name.");
+          setDown(Boolean(r.data.unavailable));
+          setMsg(r.data.unavailable ? DOWN : r.data.places.length ? null : "No matches. Try a road, estate or building name.");
         }
       } catch {
-        if (n === seq.current) setMsg("Address search isn't responding. Move the pin on the map instead.");
+        if (n === seq.current) {
+          setDown(true);
+          setMsg(DOWN);
+        }
       } finally {
         if (n === seq.current) setBusy(false);
       }
@@ -115,16 +123,18 @@ export function AddressPicker({
       </Button>
       {msg && <div className="small muted">{msg}</div>}
       {error && <div className="small red strong">{error}</div>}
-      {value && (
+      {(value || down) && (
         <div className="stack g-8">
-          <div className="row g-8 small">
-            <MapPin size={16} className="green" />
-            <span className="strong grow">{value.label}</span>
-          </div>
-          {showMap && (
+          {value && (
+            <div className="row g-8 small">
+              <MapPin size={16} className="green" />
+              <span className="strong grow">{value.label}</span>
+            </div>
+          )}
+          {(showMap || down) && (
             <>
               <MapView job={value} onPick={(p) => void reverse(p)} />
-              <div className="tiny muted">Drag the pin or tap the map to mark the exact spot.</div>
+              <div className="tiny muted">{value ? "Drag the pin or tap the map to mark the exact spot." : "Tap the map where the work is."}</div>
             </>
           )}
         </div>
