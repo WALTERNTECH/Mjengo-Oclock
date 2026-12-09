@@ -1649,6 +1649,100 @@ export function Companies() {
   );
 }
 
+/** Job board moderation: posts are public, so anything that isn't real work comes down. */
+export function Posts() {
+  const [params] = useSearchParams();
+  const [q, setQ] = useState(params.get("q") ?? "");
+  const [status, setStatus] = useState<"" | "open" | "filled" | "closed" | "removed">("");
+  const { data, reload } = useAdmin<{ posts: Row[] }>(`/posts?q=${encodeURIComponent(q)}&status=${status}`);
+  const { busy, run } = useRun();
+  const [target, setTarget] = useState<Row | null>(null);
+  return (
+    <div className="stack g-16">
+      <Head title="Job posts" sub="Work posted on the public job board. Take down anything that isn't a real job, asks workers for money, or shares contact details to go around the app.">
+        <div className="head-search">
+          <Input placeholder="Search title, ref, company or poster phone" value={q} onChange={(e) => setQ(e.target.value)} />
+        </div>
+      </Head>
+      <Tabs value={status} onChange={setStatus} options={[["", "All"], ["open", "Open"], ["filled", "Filled"], ["closed", "Closed"], ["removed", "Taken down"]]} />
+      {!data ? (
+        <Loading />
+      ) : !data.posts.length ? (
+        <Notice>No posts{q || status ? " match" : " yet"}.</Notice>
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Post</th>
+                <th>Posted by</th>
+                <th>Starts</th>
+                <th className="num">Workers</th>
+                <th className="num">Applied</th>
+                <th className="num">Views</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.posts.map((p) => (
+                <tr key={p.id}>
+                  <td style={{ maxWidth: 360 }}>
+                    <a href={`/board/${p.id}`} target="_blank" rel="noreferrer" className="strong link">
+                      {p.title}
+                    </a>
+                    <div className="tiny muted">
+                      {p.ref} · {p.service_name} · {p.area}
+                    </div>
+                    <div className="tiny muted" style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+                      {p.description}
+                    </div>
+                  </td>
+                  <td className="small">
+                    {p.employer_name ?? p.poster_name}
+                    <div className="tiny muted">
+                      {p.employer_name ? `${p.poster_name} · ` : ""}
+                      {prettyPhone(p.poster_phone)}
+                    </div>
+                  </td>
+                  <td className="small">{dateTime(p.scheduled_for)}</td>
+                  <td className="num">
+                    {p.hired}/{p.workers}
+                  </td>
+                  <td className="num">{p.applicants}</td>
+                  <td className="num">{p.views}</td>
+                  <td>
+                    <Badge tone={p.status === "open" ? "green" : p.status === "removed" ? "red" : ""}>{p.status === "removed" ? "Taken down" : p.status}</Badge>
+                    {p.closed_reason && <div className="tiny muted">{p.closed_reason}</div>}
+                  </td>
+                  <td>
+                    {p.status !== "removed" && (
+                      <Button size="sm" variant="danger" loading={busy === p.id} onClick={() => setTarget(p)}>
+                        Take down
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ConfirmSheet
+        open={Boolean(target)}
+        title={`Take down "${target?.title}"?`}
+        body="It comes off the board at once and applicants are told it's closed. The poster sees your reason. Bookings already paid for carry on."
+        reasonLabel="Reason (shown to the poster and kept in the audit log)"
+        confirmLabel="Take down"
+        danger
+        busy={Boolean(target && busy === target.id)}
+        onCancel={() => setTarget(null)}
+        onConfirm={(reason) => void run(target!.id, () => adminApi.post(`/posts/${target!.id}/remove`, { reason }).then(reload), "Taken down").then((done) => done && setTarget(null))}
+      />
+    </div>
+  );
+}
+
 export function UsersPage() {
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");

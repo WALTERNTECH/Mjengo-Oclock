@@ -308,7 +308,7 @@ p {
   background: #fff;
   border-top: 1px solid var(--line);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
 }
 .bottomnav a {
   display: flex;
@@ -696,6 +696,9 @@ p {
   text-decoration: none;
   display: block;
   transition: border-color 0.15s, box-shadow 0.15s;
+}
+.card-link.row {
+  display: flex;
 }
 .card-link:hover {
   border-color: var(--line-strong);

@@ -12,6 +12,7 @@ import { notify } from "../services/notify.js";
 import { paymentDriver, publicPayment, reconcile, type PaymentRow } from "../services/payments.js";
 import { announcePaid, payoutDriver, sendPayout } from "../services/payouts.js";
 import { DEFAULTS, getSettings, setSettings } from "../services/settings.js";
+import { removePost } from "../services/posts.js";
 import { timeline } from "../services/views.js";
 import { haversineSql } from "../utils/geo.js";
 import { badRequest, conflict, forbidden, notFound, unauthorized } from "../utils/http.js";
@@ -717,6 +718,33 @@ adminRouter.post("/employers/:id/status", ops, async (req, res) => {
   const r = await one(db(), `update employers set status = $2, updated_at = now() where id = $1 returning id`, [id, b.status]);
   if (!r) throw notFound("Company not found");
   await audit(req, `employer.${b.status}`, "employer", id, b);
+  res.json({ ok: true });
+});
+
+// Job posts on the public board, for moderation: take down anything that isn't real work.
+adminRouter.get("/posts", any, async (req, res) => {
+  const q = String(req.query.q ?? "").trim();
+  const status = String(req.query.status ?? "");
+  const rows = await many(
+    db(),
+    `select p.id, p.ref, p.title, p.description, p.service_name, p.area, p.scheduled_for, p.workers, p.status, p.closed_reason, p.created_at, p.views,
+            u.full_name as poster_name, u.phone as poster_phone, e.name as employer_name,
+            (select count(*) from post_applications a where a.post_id = p.id and a.status in ('applied','hired'))::int as applicants,
+            (select count(*) from post_applications a where a.post_id = p.id and a.status = 'hired')::int as hired
+       from job_posts p join users u on u.id = p.poster_id left join employers e on e.id = p.employer_id
+      where ($1 = '' or p.title ilike '%' || $1 || '%' or p.ref ilike '%' || $1 || '%' or u.phone like '%' || $1 || '%' or e.name ilike '%' || $1 || '%')
+        and ($2 = '' or p.status = $2)
+      order by p.created_at desc limit 200`,
+    [q, status],
+  );
+  res.json({ posts: rows });
+});
+
+adminRouter.post("/posts/:id/remove", ops, async (req, res) => {
+  const id = uuidParam(req.params.id);
+  const b = z.object({ reason: z.string().trim().min(5, "Give a reason").max(300) }).parse(req.body);
+  await removePost(id, b.reason);
+  await audit(req, "post.removed", "post", id, b);
   res.json({ ok: true });
 });
 

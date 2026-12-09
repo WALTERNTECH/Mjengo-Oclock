@@ -9,7 +9,10 @@ export type Actor = { type: "client" | "worker" | "admin" | "system"; id?: strin
 export const SYSTEM: Actor = { type: "system" };
 
 export async function logEvent(q: Q, jobId: string, actor: Actor, kind: string, detail: Record<string, unknown> = {}) {
-  await q.query(`insert into job_events (job_id, actor_type, actor_id, kind, detail) values ($1, $2, $3, $4, $5)`, [jobId, actor.type, actor.id ?? null, kind, JSON.stringify(detail)]);
+  // clock_timestamp, not now(): several events in one transaction keep the order they happened in.
+  await q.query(`insert into job_events (job_id, actor_type, actor_id, kind, detail, created_at) values ($1, $2, $3, $4, $5, clock_timestamp())`, [
+    jobId, actor.type, actor.id ?? null, kind, JSON.stringify(detail),
+  ]);
 }
 
 /** Puts something in front of the operations team, and texts the alert numbers when it is urgent. */

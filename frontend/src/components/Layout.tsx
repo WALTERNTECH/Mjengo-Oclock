@@ -1,4 +1,4 @@
-import { Bell, Briefcase, ClipboardList, House, Info, User } from "lucide-react";
+import { Bell, Briefcase, ClipboardList, House, Info, User, Megaphone } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth, useConfig } from "../context/AuthContext";
@@ -7,6 +7,7 @@ import { Logo } from "./Logo";
 const NAV = [
   { to: "/", label: "Home", icon: House, end: true },
   { to: "/jobs", label: "My jobs", icon: ClipboardList },
+  { to: "/board", label: "Job board", icon: Megaphone },
   { to: "/work", label: "Work", icon: Briefcase },
   { to: "/account", label: "Account", icon: User },
 ];
@@ -29,7 +30,8 @@ export function Layout() {
   const { me, ready } = useAuth();
   const loc = useLocation();
   const flush = /^\/jobs\/[^/]+$/.test(loc.pathname) || /^\/work\/jobs\/[^/]+$/.test(loc.pathname);
-  const wide = loc.pathname === "/";
+  // Home, the job board and posting pages use the wide column; the rest read best narrow.
+  const wide = loc.pathname === "/" || /^\/(board|posts)(\/|$)/.test(loc.pathname);
   return (
     <div className="app">
       <TestModeBanner />

@@ -21,6 +21,12 @@ const Earnings = lazy(() => import("./pages/work/Earnings").then((m) => ({ defau
 const WorkHistory = lazy(() => import("./pages/work/Earnings").then((m) => ({ default: m.WorkHistory })));
 const Admin = lazy(() => import("./admin/Admin"));
 const Employer = lazy(() => import("./employer/Employer"));
+const Board = lazy(() => import("./posts/Board"));
+const MyApplications = lazy(() => import("./posts/Board").then((m) => ({ default: m.MyApplications })));
+const PostPage = lazy(() => import("./posts/PostPage"));
+const PostForm = lazy(() => import("./posts/PostForm"));
+const MyPosts = lazy(() => import("./posts/Manage").then((m) => ({ default: m.MyPosts })));
+const ManagePost = lazy(() => import("./posts/Manage").then((m) => ({ default: m.ManagePost })));
 
 const Loading = () => (
   <div style={{ padding: 16 }}>
@@ -55,6 +61,12 @@ export default function App() {
             <Route path="notifications" element={<Notifications />} />
             <Route path="legal/:doc" element={<Legal />} />
             <Route path="help" element={<Help />} />
+            <Route path="board" element={<Board />} />
+            <Route path="board/mine" element={<RequireSignIn><MyApplications /></RequireSignIn>} />
+            <Route path="board/:id" element={<PostPage />} />
+            <Route path="posts" element={<RequireSignIn><MyPosts /></RequireSignIn>} />
+            <Route path="posts/new" element={<RequireSignIn><PostForm /></RequireSignIn>} />
+            <Route path="posts/:id" element={<RequireSignIn><ManagePost /></RequireSignIn>} />
             <Route path="work" element={<WorkHome />} />
             <Route path="work/apply" element={<Apply />} />
             <Route path="work/jobs" element={<RequireSignIn><WorkHistory /></RequireSignIn>} />

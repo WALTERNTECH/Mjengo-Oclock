@@ -1,6 +1,7 @@
 import { db, many, one, type Q } from "../config/db.js";
 import { env } from "../config/env.js";
 import { conflict, notFound } from "../utils/http.js";
+import { nearestArea } from "../utils/areas.js";
 import { estimateMinutes, haversineSql } from "../utils/geo.js";
 import { kes, shortName, whenEAT } from "../utils/kenya.js";
 import { adminAlert, logEvent, SYSTEM } from "./audit.js";
@@ -69,7 +70,7 @@ export async function offerNext(jobId: string, tries = 0): Promise<void> {
       ]);
       await logEvent(q, j.id, SYSTEM, "offer.sent", { worker: c.user_id, km: Math.round(c.km * 10) / 10, round: j.dispatch_round });
       const cat = await one<{ trade: string }>(q, `select trade from categories where id = $1`, [j.category_id]);
-      sent = { workerId: c.user_id, km: c.km, job: j, trade: cat?.trade ?? "worker", area: areaOf(j.address) };
+      sent = { workerId: c.user_id, km: c.km, job: j, trade: cat?.trade ?? "worker", area: areaOf(j.address, j) };
     });
   } catch (e) {
     // Two jobs reached for the same worker at once; the unique index let one through.
@@ -94,12 +95,13 @@ export async function offerNext(jobId: string, tries = 0): Promise<void> {
  * The neighbourhood part of an address, shown before a worker accepts. Addresses read
  * "place, street, area, city", so the area is the last part before the city.
  */
-export function areaOf(address: string): string {
+export function areaOf(address: string, at?: { lat: number; lng: number }): string {
   const parts = address
     .split(",")
     .map((p) => p.trim().replace(/\s+(division|ward|location|sub-?location|sub-?county|estate)$/i, ""))
-    .filter((p) => p && !/^(nairobi( county)?|kenya|\d{5})$/i.test(p));
-  if (!parts.length) return "Nairobi";
+    // Drop the county, postcodes, and anything that is (part of) raw coordinates from a dropped pin.
+    .filter((p) => p && !/^(nairobi( county)?|kenya|\d{5})$/i.test(p) && !/-?\d{1,3}\.\d{2,}|^pinned location/i.test(p));
+  if (!parts.length) return at ? nearestArea(at) : "Nairobi";
   return parts.length === 1 ? parts[0] : parts[parts.length - 1];
 }
 

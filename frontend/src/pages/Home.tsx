@@ -1,4 +1,4 @@
-import { BadgeCheck, ChevronRight, MapPin, MapPinned, MessageSquare, ShieldCheck, Wallet } from "lucide-react";
+import { BadgeCheck, ChevronRight, MapPin, MapPinned, Megaphone, MessageSquare, ShieldCheck, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../api/client";
@@ -92,6 +92,17 @@ export default function Home() {
           ))}
         </div>
       )}
+
+      <Link to="/board" className="card card-link row g-12" aria-label="Job board">
+        <span className="cat-icon" style={{ width: 44, height: 44, borderRadius: 12 }}>
+          <Megaphone size={22} />
+        </span>
+        <span className="grow stack g-4">
+          <span className="strong">Want to choose who you hire?</span>
+          <span className="small muted">Post the job on the board. Vetted workers of the trade apply with their ratings, and you pick, then pay into escrow.</span>
+        </span>
+        <ChevronRight size={18} className="faint" />
+      </Link>
 
       <section className="stack g-12" aria-labelledby="how">
         <div className="section-title" id="how">

@@ -809,3 +809,132 @@ describe("admin console", () => {
     assert.equal(o.metrics.pageLoad.n, 1);
   });
 });
+
+describe("jobs board", () => {
+  type Person = Awaited<ReturnType<typeof signIn>>;
+  let poster: Person, p1: Person, p2: Person, p3: Person, postId = "";
+  const startIn = (days: number) => {
+    const d = new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    return `${d}T07:30:00+03:00`;
+  };
+  const painterDay = () => svc("Painter, by the day");
+  const appOf = async (who: Person) => (ok(await call("GET", `/api/posts/${postId}/manage`, undefined, poster.token)).applicants as any[]).find((a) => a.workerId === who.id);
+
+  it("posts work publicly at the platform rate, hides the address and contact details, and lets only that trade apply", async () => {
+    poster = await signIn("Diana Mwangi");
+    const body = {
+      serviceId: await painterDay(),
+      title: "Paint a 3-bedroom house",
+      description: "Two coats on every inside wall. Call me on 0712 345 678 or write to diana@example.com. Paint is on site.",
+      workers: 2,
+      quantity: 2,
+      address: "Argwings Kodhek Rd, Kilimani, Nairobi",
+      ...KILIMANI,
+      addressNotes: "Blue gate, house 14",
+      scheduledFor: startIn(3),
+    };
+    assert.equal((await call("POST", "/api/posts", { ...body, scheduledFor: new Date(Date.now() + 3_600_000).toISOString() }, poster.token)).status, 400, "needs time for applications");
+    postId = ok(await call("POST", "/api/posts", body, poster.token), 201).id;
+
+    const pub = ok(await call("GET", "/api/posts"));
+    const card = pub.posts.find((p: any) => p.id === postId);
+    assert.ok(card, "listed publicly");
+    assert.equal(card.earn, 3200 - 288, "the worker sees what they take home");
+    assert.equal(card.work, "2 days");
+    assert.equal(card.postedBy, "Diana M.");
+    assert.doesNotMatch(JSON.stringify(card), /0712|diana@|Argwings|Blue gate/, "no address or contact details in public");
+    assert.match(card.description, /\[number hidden\].*\[email hidden\]/);
+    assert.equal(ok(await call("GET", `/api/posts/${postId}`)).block, "sign_in");
+
+    p1 = await worker("Paul Kamau", "painting", KILIMANI, { available: false });
+    p2 = await worker("Peter Njoroge", "painting", WESTLANDS, { available: false });
+    p3 = await worker("Pauline Wairimu", "painting", KAREN, { available: false });
+    const plumber = await worker("Ian Ochieng", "plumbing", KILIMANI, { available: false });
+    const pending = await worker("Grace Atieno", "painting", KILIMANI, { approve: false });
+    assert.equal((await call("POST", `/api/posts/${postId}/apply`, {}, plumber.token)).body.error.code, "wrong_trade");
+    assert.equal((await call("POST", `/api/posts/${postId}/apply`, {}, pending.token)).body.error.code, "not_approved");
+    assert.equal(ok(await call("GET", `/api/posts/${postId}`, undefined, plumber.token)).block, "wrong_trade");
+
+    ok(await call("POST", `/api/posts/${postId}/apply`, { note: "I painted the whole of Kilimani Court last month." }, p1.token), 201);
+    ok(await call("POST", `/api/posts/${postId}/apply`, { note: "Available both days, my number is 0711 222 333" }, p2.token), 201);
+    ok(await call("POST", `/api/posts/${postId}/apply`, {}, p3.token), 201);
+    ok(await call("POST", `/api/posts/${postId}/apply`, { note: "Two years with Crown paints." }, p1.token), 200);
+    const seen = ok(await call("GET", `/api/posts/${postId}`, undefined, p1.token));
+    assert.deepEqual([seen.block, seen.post.myStatus, seen.post.myNote], [null, "applied", "Two years with Crown paints."]);
+
+    const notes = await many<{ title: string }>(db, `select title from notifications where user_id = $1 and kind = 'post' order by created_at`, [poster.id]);
+    assert.equal(notes.length, 3, "the poster hears of each applicant, in the app");
+    assert.match(notes[0].title, /Paul K\. applied/);
+
+    const m = ok(await call("GET", `/api/posts/${postId}/manage`, undefined, poster.token));
+    assert.equal(m.applicants.length, 3);
+    assert.equal(m.post.address, "Argwings Kodhek Rd, Kilimani, Nairobi", "the poster sees their own address");
+    assert.match(m.applicants.find((a: any) => a.workerId === p2.id).note, /\[number hidden\]/);
+    assert.equal((await call("GET", `/api/posts/${postId}/manage`, undefined, p1.token)).status, 404, "only the poster manages it");
+  });
+
+  it("hires two applicants with one M-Pesa prompt, and each booking goes straight to the worker chosen", async () => {
+    const a1 = await appOf(p1);
+    const a2 = await appOf(p2);
+    const h = ok(await call("POST", `/api/posts/${postId}/hire`, { applicationIds: [a1.id, a2.id], phone: poster.phone }, poster.token), 202);
+    assert.equal(h.amount, 2 * (3200 + 288));
+    await until(async () => (await call("GET", `/api/mpesa/payments/${h.payment.paymentId}`, undefined, poster.token)).body.payment.status === "SUCCESS", "hire payment");
+    const jobs = await until(async () => {
+      const rows = await many<{ status: string; worker_id: string | null; post_id: string; escrow: string }>(db, `select status, worker_id, post_id, escrow from jobs where id = any($1::uuid[]) order by created_at`, [h.jobs]);
+      return rows.every((r) => r.status === "ACCEPTED") && rows;
+    }, "hires accepted");
+    assert.deepEqual(new Set(jobs.map((j) => j.worker_id)), new Set([p1.id, p2.id]));
+    assert.ok(jobs.every((j) => j.escrow === "HELD"));
+    assert.match(await lastSms(p1.phone), /you're hired for MJ-.*You earn KES 2,912/);
+    assert.match(await lastSms(poster.phone), /2 of 2 workers hired for "Paint a 3-bedroom house"/);
+    const offers = await one<{ n: number }>(db, `select count(*)::int as n from job_offers where job_id = any($1::uuid[])`, [h.jobs]);
+    assert.equal(offers!.n, 0, "nobody else was offered the work");
+
+    const after = ok(await call("GET", `/api/posts/${postId}/manage`, undefined, poster.token));
+    assert.equal(after.post.status, "filled");
+    assert.deepEqual(after.applicants.map((a: any) => a.status).sort(), ["closed", "hired", "hired"]);
+    assert.equal(after.hires.length, 2);
+    assert.equal((await call("POST", `/api/posts/${postId}/hire`, { applicationIds: [(await appOf(p3)).id], phone: poster.phone }, poster.token)).status, 409);
+    assert.ok(!ok(await call("GET", "/api/posts")).posts.some((p: any) => p.id === postId), "off the board once filled");
+    const mine = ok(await call("GET", "/api/posts/applications", undefined, p1.token)).applications[0];
+    assert.deepEqual([mine.myStatus, mine.jobId != null], ["hired", true]);
+  });
+
+  it("puts a far-off hire back to wait, not straight to dispatch, when the worker cancels", async () => {
+    const j = (await one<{ id: string }>(db, `select id from jobs where post_id = $1 and worker_id = $2`, [postId, p2.id]))!;
+    ok(await call("POST", `/api/worker/jobs/${j.id}/cancel`, { reason: "Family emergency upcountry" }, p2.token));
+    const row = await one<{ status: string; worker_id: string | null }>(db, `select status, worker_id from jobs where id = $1`, [j.id]);
+    assert.deepEqual([row!.status, row!.worker_id], ["SCHEDULED", null]);
+    assert.match(await lastSms(poster.phone), /We'll send the nearest free painter before/);
+  });
+
+  it("hires one worker for a company post as a company booking, and lets the admin take a post down", async () => {
+    const boss = await signIn("Esther Wambui");
+    ok(await call("POST", "/api/employer", { name: "Wambui Contractors" }, boss.token), 201);
+    const id = ok(await call("POST", "/api/posts", {
+      forCompany: true, serviceId: await painterDay(), title: "Painter for a show house", description: "Touch-ups in a four-bedroom show house before the open day.",
+      workers: 1, quantity: 1, address: "Ngong Rd, Karen, Nairobi", ...KAREN, scheduledFor: startIn(4), poNumber: "PO-88",
+    }, boss.token), 201).id;
+    assert.equal(ok(await call("GET", `/api/posts/${id}`)).post.postedBy, "Wambui Contractors");
+    ok(await call("POST", `/api/posts/${id}/apply`, {}, p3.token), 201);
+    const app = ok(await call("GET", `/api/posts/${id}/manage`, undefined, boss.token)).applicants[0];
+    const h = ok(await call("POST", `/api/posts/${id}/hire`, { applicationIds: [app.id], phone: boss.phone }, boss.token), 202);
+    const job = await until(async () => {
+      const r = await one<{ status: string; worker_id: string; employer_id: string; po_number: string }>(db, `select status, worker_id, employer_id, po_number from jobs where id = $1`, [h.jobs[0]]);
+      return r?.status === "ACCEPTED" && r;
+    }, "company hire");
+    assert.equal(job.worker_id, p3.id);
+    assert.ok(job.employer_id);
+    assert.equal(job.po_number, "PO-88");
+    assert.equal(ok(await call("GET", "/api/posts/mine?company=1", undefined, boss.token)).posts[0].id, id);
+
+    const spam = ok(await call("POST", "/api/posts", {
+      serviceId: await painterDay(), title: "Cheap painting call now", description: "Not a real job, just advertising a shop on Moi Avenue.", workers: 1, quantity: 1,
+      address: "Pinned location (-1.2921, 36.7836)", ...KILIMANI, scheduledFor: startIn(2),
+    }, poster.token), 201).id;
+    assert.equal(ok(await call("GET", `/api/posts/${spam}`)).post.area, "Kilimani", "a dropped pin shows the area, not the coordinates");
+    ok(await call("POST", `/api/admin/posts/${spam}/remove`, { reason: "Advertising, not a job" }, await adminToken()));
+    assert.equal((await call("GET", `/api/posts/${spam}`)).status, 404);
+    assert.ok(ok(await call("GET", "/api/admin/posts", undefined, await adminToken())).posts.some((p: any) => p.id === spam && p.status === "removed"));
+  });
+});

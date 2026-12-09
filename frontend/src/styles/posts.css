@@ -1,0 +1,265 @@
+/* Booking and posting forms, and the jobs board. Shared by the app and the employer dashboard. */
+
+/* ================================================================= booking forms */
+.book-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+.book-sum {
+  position: sticky;
+  top: 84px;
+}
+.sum-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.sum-total {
+  display: flex;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.trade-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.trade-pick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.trade-pick button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+.trade-pick button .n {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.trade-pick button[aria-pressed="true"] .n {
+  color: rgba(255, 255, 255, 0.7);
+}
+@media (hover: hover) {
+  .trade-pick button:hover:not([aria-pressed="true"]) {
+    border-color: var(--line-strong);
+  }
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+/* ================================================================= the board */
+.board-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px;
+  gap: 10px;
+}
+.board-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+.post-card,
+.card-link.post-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.post-card h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.post-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.post-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.post-meta svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.post-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.post-pay {
+  display: flex;
+  flex-direction: column;
+}
+.post-pay b {
+  font-size: 17px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.post-pay small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.post-desc {
+  white-space: pre-line;
+  line-height: 1.55;
+}
+.post-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 20px;
+  align-items: start;
+}
+.post-side {
+  position: sticky;
+  top: 84px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.facts dt {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.facts dd {
+  margin: 0;
+  font-weight: 550;
+  align-items: flex-start;
+}
+.facts dd svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* ================================================================= applicants */
+.applicant {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+.applicant.picked {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green) inset;
+}
+.applicant .pick {
+  width: 20px;
+  height: 20px;
+  margin-top: 10px;
+  accent-color: var(--green);
+}
+.applicant-note {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--soft);
+  font-size: 13.5px;
+  white-space: pre-line;
+}
+.hire-bar {
+  position: sticky;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.hire-bar .small {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+/* Two columns only when the page itself is wide enough, whatever shell it sits in. */
+.post-wrap {
+  container-type: inline-size;
+}
+@container (max-width: 780px) {
+  .post-grid,
+  .book-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .post-side,
+  .book-sum {
+    position: static;
+  }
+}
+
+/* ================================================================= phone */
+@media (max-width: 960px) {
+  .book-grid,
+  .post-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .book-sum,
+  .post-side {
+    position: static;
+  }
+}
+@media (max-width: 640px) {
+  .board-tools,
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .board-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trade-pick.swipe {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: -16px;
+    padding-inline: 16px;
+    scrollbar-width: none;
+  }
+  .trade-pick.swipe::-webkit-scrollbar {
+    display: none;
+  }
+  .trade-pick.swipe button {
+    flex: none;
+  }
+  .hire-bar {
+    bottom: 76px;
+  }
+}

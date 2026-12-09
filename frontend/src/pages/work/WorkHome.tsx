@@ -1,4 +1,4 @@
-import { BadgeCheck, Banknote, ChevronRight, ClipboardList, Clock, IdCard, LocateFixed, MapPin, ShieldCheck, Star, TriangleAlert } from "lucide-react";
+import { BadgeCheck, Banknote, ChevronRight, ClipboardList, Clock, IdCard, LocateFixed, MapPin, Megaphone, ShieldCheck, Star, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, errorCode, errorMessage, useApi } from "../../api/client";
@@ -271,6 +271,8 @@ function OnDuty({ profile, reload }: { profile: WorkerProfile; reload: () => voi
       </div>
       {!consent && !profile.available && <p className="tiny muted">Going available turns on location sharing. Clients see your location only while you're on their job.</p>}
 
+      <BoardLink categoryId={profile.categoryId} category={profile.category} />
+
       {offer && left > 0 && (
         <div className="offer" role="alertdialog" aria-label="New job offer">
           <div className="row between">
@@ -393,5 +395,25 @@ function OnDuty({ profile, reload }: { profile: WorkerProfile; reload: () => voi
         </LinkButton>
       </div>
     </div>
+  );
+}
+
+/** Posted work for this worker's trade, to apply to ahead of time. */
+function BoardLink({ categoryId, category }: { categoryId: string | null; category: string | null }) {
+  const board = useApi<{ posts: { id: string; myStatus: string | null }[] }>(categoryId ? `/posts?trade=${categoryId}` : null, { staleMs: 30_000 });
+  const n = board.data?.posts.filter((p) => !p.myStatus).length ?? 0;
+  return (
+    <Link to={categoryId ? `/board?trade=${categoryId}` : "/board"} className="card card-link row g-12">
+      <span className="cat-icon" style={{ width: 40, height: 40, borderRadius: 10 }}>
+        <Megaphone size={20} />
+      </span>
+      <span className="grow stack g-4">
+        <span className="strong">Job board</span>
+        <span className="small muted">
+          {board.data ? (n ? `${n} posted ${category?.toLowerCase() ?? ""} ${n === 1 ? "job" : "jobs"} you can apply to` : "No new posts for your trade right now") : "Work posted ahead of time by clients and companies"}
+        </span>
+      </span>
+      <ChevronRight size={18} className="faint" />
+    </Link>
   );
 }

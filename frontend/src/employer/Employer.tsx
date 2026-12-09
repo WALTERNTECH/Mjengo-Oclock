@@ -10,6 +10,8 @@ import { useAuth } from "../context/AuthContext";
 import { useToast } from "../context/toast";
 import { MembershipCtx, emp, type Membership, type Role } from "./api";
 import { BookCrew } from "./BookCrew";
+import PostForm from "../posts/PostForm";
+import { ManagePost, MyPosts } from "../posts/Manage";
 import { CompanyPage, CrewDetail, Crews, JobDetail, Jobs, OverviewPage, Sites, Spending, Team, Workers } from "./pages";
 import { Shell } from "./Shell";
 
@@ -60,6 +62,9 @@ export default function Employer() {
         <Routes>
           <Route index element={<OverviewPage />} />
           <Route path="book" element={<BookCrew />} />
+          <Route path="posts" element={<MyPosts company />} />
+          <Route path="posts/new" element={<PostForm company />} />
+          <Route path="posts/:id" element={<ManagePost company />} />
           <Route path="crews" element={<Crews />} />
           <Route path="crews/:id" element={<CrewDetail />} />
           <Route path="jobs" element={<Jobs />} />

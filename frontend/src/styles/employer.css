@@ -135,61 +135,6 @@
   text-align: center;
 }
 
-/* ================================================================= book a crew */
-.book-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 20px;
-  align-items: start;
-}
-.book-sum {
-  position: sticky;
-  top: 84px;
-}
-.sum-line {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-.sum-total {
-  display: flex;
-  justify-content: space-between;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  font-size: 20px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-.trade-pick {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.trade-pick button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  background: #fff;
-  font: inherit;
-  font-size: 13.5px;
-  cursor: pointer;
-}
-.trade-pick button[aria-pressed="true"] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: #fff;
-}
-@media (hover: hover) {
-  .trade-pick button:hover:not([aria-pressed="true"]) {
-    border-color: var(--line-strong);
-  }
-}
-
 /* ================================================================= team */
 .role-key {
   display: grid;
@@ -210,14 +155,6 @@
 }
 
 /* ================================================================= phone */
-@media (max-width: 960px) {
-  .book-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .book-sum {
-    position: static;
-  }
-}
 @media (max-width: 640px) {
   .console .grid-2,
   .auth .grid-2,

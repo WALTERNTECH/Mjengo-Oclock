@@ -11,6 +11,7 @@ import { estimate, kes, newKey, ratePhrase, unitWord } from "../lib/format";
 import type { Category, Started } from "../types";
 import { canBook, emp, useEmp, useMembership, type CrewFull, type Site } from "./api";
 import { useCounts } from "./Shell";
+import "../styles/posts.css";
 
 // Book a crew: N workers of one trade, at a saved site or an address, now or at a set time,
 // priced exactly as single bookings are (rate + 9% fee per worker), and paid with one M-Pesa

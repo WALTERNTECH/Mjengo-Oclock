@@ -92,6 +92,8 @@ export type JobRow = {
   site_id: string | null;
   crew_id: string | null;
   po_number: string | null;
+  post_id: string | null;
+  hire_worker_id: string | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -233,8 +235,8 @@ export async function prepareJob(b: NewJob) {
 }
 export type PreparedJob = Awaited<ReturnType<typeof prepareJob>>;
 
-/** The company a booking is made for, when it's booked from the employer dashboard. */
-export type JobOrg = { employerId: string; siteId: string | null; crewId: string | null; poNumber: string | null };
+/** The company a booking is made for (from the employer dashboard), and the crew it's paid with. */
+export type JobOrg = { employerId: string | null; siteId: string | null; crewId: string | null; poNumber: string | null };
 
 export async function insertJob(q: Q, clientId: string, b: NewJob, p: PreparedJob, org?: JobOrg, clientKey: string | null = b.clientKey ?? null): Promise<JobRow> {
   const { s, svc, qt, scheduled } = p;
@@ -290,6 +292,8 @@ export async function onHoldPaid(q: Q, p: PaymentRow, f: Followups, quiet = fals
   const later = j.scheduled_for && new Date(j.scheduled_for).getTime() - s.schedule_lead_minutes * 60_000 > Date.now();
   await q.query(`update jobs set paid_kes = $2, escrow = 'HELD', confirmed_at = now() where id = $1`, [j.id, p.amount_kes]);
   await logEvent(q, j.id, { type: "client", id: j.client_id }, "payment.held", { amount: p.amount_kes, receipt: p.mpesa_receipt });
+  // Hired from a job post: straight to the chosen worker, unless they can no longer take it.
+  if (j.hire_worker_id && (await hirePaid(q, j, f, s, quiet))) return;
   if (later) await setStatus(q, j, "SCHEDULED", SYSTEM);
   else await setStatus(q, j, "SEARCHING", SYSTEM, {}, "dispatch_started_at = now(), dispatch_round = dispatch_round + 1");
   const when = j.scheduled_for ? ` for ${whenEAT(j.scheduled_for)}` : "";
@@ -325,12 +329,29 @@ export async function onCrewPaid(q: Q, p: PaymentRow, f: Followups) {
   }
   if (shares.length > 1) {
     // One notice for the crew rather than one per worker.
-    const c = await one<{ ref: string; service_name: string; trade: string; scheduled_for: Date | null; later: boolean }>(
+    const c = await one<{ ref: string; service_name: string; trade: string; scheduled_for: Date | null; later: boolean; post_id: string | null; employer_id: string | null; title: string | null; hired: number }>(
       q,
-      `select c.ref, c.service_name, cat.trade, min(j.scheduled_for) as scheduled_for, bool_or(j.status = 'SCHEDULED') as later
-         from crews c join jobs j on j.crew_id = c.id join categories cat on cat.id = j.category_id where c.id = $1 group by c.id, cat.trade`,
+      `select c.ref, c.service_name, cat.trade, min(j.scheduled_for) as scheduled_for, bool_or(j.status = 'SCHEDULED') as later, c.post_id, c.employer_id, p.title,
+              count(*) filter (where j.status = 'ACCEPTED')::int as hired
+         from crews c join jobs j on j.crew_id = c.id join categories cat on cat.id = j.category_id left join job_posts p on p.id = c.post_id
+        where c.id = $1 group by c.id, cat.trade, p.title`,
       [p.crew_id],
     );
+    if (c!.post_id) {
+      const path = c!.employer_id ? `/employer/posts/${c!.post_id}` : `/posts/${c!.post_id}`;
+      const when = c!.scheduled_for ? ` for ${whenEAT(c!.scheduled_for)}` : "";
+      f.notices.push({
+        userId: p.user_id,
+        n: {
+          kind: "job",
+          title: `${c!.hired} of ${shares.length} hired for ${c!.title}`,
+          body: `${c!.service_name}${when} · ${kes(p.amount_kes)} held until you approve the work`,
+          link: path,
+          sms: `Mjengo O'clock: ${c!.hired} of ${shares.length} workers hired for "${c!.title}"${when}. ${kes(p.amount_kes)} is held safely until you approve the work.${c!.hired < shares.length ? ` We'll send the nearest free ${c!.trade} for the rest.` : ""} ${link(path)}`,
+        },
+      });
+      return;
+    }
     const when = c!.scheduled_for ? ` for ${whenEAT(c!.scheduled_for)}` : "";
     const plural = c!.trade.endsWith("s") ? c!.trade : `${c!.trade}s`;
     f.notices.push({
@@ -344,6 +365,81 @@ export async function onCrewPaid(q: Q, p: PaymentRow, f: Followups) {
       },
     });
   }
+}
+
+/**
+ * A hire from a job post was paid: the job goes to the worker the poster chose. If that
+ * worker can no longer take it (paused, or booked at the same time meanwhile), it returns
+ * false and the job is dispatched like any booking, at the same price.
+ */
+async function hirePaid(q: Q, j: JobRow, f: Followups, s: Settings, quiet: boolean): Promise<boolean> {
+  const workerId = j.hire_worker_id!;
+  const w = await one<{ status: string; user_status: string; full_name: string; jobs_completed: number; lat: number | null; lng: number | null }>(
+    q,
+    `select w.status, u.status as user_status, u.full_name, w.jobs_completed, coalesce(w.last_lat, u.home_lat) as lat, coalesce(w.last_lng, u.home_lng) as lng
+       from worker_profiles w join users u on u.id = w.user_id where w.user_id = $1`,
+    [workerId],
+  );
+  const clash = await one(
+    q,
+    `select 1 from jobs b where b.worker_id = $1 and b.id <> $2 and b.status in ('ACCEPTED','EN_ROUTE','ON_SITE','IN_PROGRESS')
+        and abs(extract(epoch from (coalesce(b.scheduled_for, b.accepted_at) - coalesce($3::timestamptz, now())))) < 10800`,
+    [workerId, j.id, j.scheduled_for],
+  );
+  const posterPath = j.employer_id ? `/employer/posts/${j.post_id}` : `/posts/${j.post_id}`;
+  if (!w || w.status !== "approved" || w.user_status !== "active" || clash) {
+    await q.query(`update post_applications set status = 'lapsed', updated_at = now() where post_id = $1 and worker_id = $2`, [j.post_id, workerId]);
+    await q.query(`update jobs set hire_worker_id = null where id = $1`, [j.id]);
+    await logEvent(q, j.id, SYSTEM, "hire.lapsed", { worker: workerId, reason: clash ? "booked_elsewhere" : "unavailable" });
+    j.hire_worker_id = null;
+    f.notices.push({
+      userId: j.client_id,
+      n: { kind: "job", title: `${w ? shortName(w.full_name) : "That worker"} can't take ${j.ref}`, body: "We'll send the nearest free worker instead, at the same price.", link: `/jobs/${j.id}` },
+    });
+    return false;
+  }
+  const minutes = w.lat != null && w.lng != null ? estimateMinutes({ lat: w.lat, lng: w.lng }, j) : 45;
+  await q.query(
+    `update jobs set worker_id = $2, accepted_at = now(), eta_minutes = $3, eta_at = greatest(now() + make_interval(mins => $3), coalesce(scheduled_for, now())), probation = $4 where id = $1`,
+    [j.id, workerId, minutes, w.jobs_completed < s.probation_jobs],
+  );
+  j.worker_id = workerId;
+  await setStatus(q, j, "ACCEPTED", { type: "client", id: j.client_id }, { hired: workerId, post: j.post_id });
+  await q.query(`update post_applications set status = 'hired', job_id = $3, updated_at = now() where post_id = $1 and worker_id = $2`, [j.post_id, workerId, j.id]);
+  const post = await one<{ title: string; area: string; workers: number; hired: number }>(
+    q,
+    `select p.title, p.area, p.workers, (select count(*) from post_applications a where a.post_id = p.id and a.status = 'hired')::int as hired from job_posts p where p.id = $1`,
+    [j.post_id],
+  );
+  if (post && post.hired >= post.workers) {
+    await q.query(`update job_posts set status = 'filled', closed_reason = 'filled', closed_at = now(), updated_at = now() where id = $1 and status = 'open'`, [j.post_id]);
+    await q.query(`update post_applications set status = 'closed', updated_at = now() where post_id = $1 and status = 'applied'`, [j.post_id]);
+  }
+  const when = j.scheduled_for ? ` on ${whenEAT(j.scheduled_for)}` : "";
+  const earn = j.base_kes - pct(j.base_kes, j.worker_fee_pct);
+  f.notices.push({
+    userId: workerId,
+    n: {
+      kind: "job",
+      title: `You're hired: ${post?.title ?? j.service_name}`,
+      body: `${j.service_name}${when} · you earn ${kes(earn)}`,
+      link: `/work/jobs/${j.id}`,
+      sms: `Mjengo O'clock: you're hired for ${j.ref} - ${j.service_name}${when} in ${post?.area ?? "Nairobi"}. You earn ${kes(earn)}. The address and details are in the app: ${link(`/work/jobs/${j.id}`)}`,
+    },
+  });
+  if (!quiet)
+    f.notices.push({
+      userId: j.client_id,
+      n: {
+        kind: "job",
+        title: `${shortName(w.full_name)} is booked`,
+        body: `${j.service_name}${when} · ${kes(j.total_kes)} held until you approve the work`,
+        link: `/jobs/${j.id}`,
+        sms: `Mjengo O'clock: ${shortName(w.full_name)} is booked for ${j.ref} - ${j.service_name}${when}. ${kes(j.total_kes)} is held safely until you approve the work. ${link(posterPath)}`,
+      },
+    });
+  touch(f, j);
+  return true;
 }
 
 // Settings without a second connection: inside a PGlite transaction db() would deadlock.
@@ -449,8 +545,12 @@ export async function workerCancel(workerId: string, jobId: string, reason: stri
               on_site_at = null, worker_no_show_at = null, probation = false where id = $1`,
       [j.id, workerId],
     );
-    await setStatus(q, j, "SEARCHING", { type: "worker", id: workerId }, { reason, workerCancelled: workerId }, "dispatch_started_at = now()");
+    // A job days away (often a hire from a job post) goes back to waiting and is dispatched nearer the time.
+    const later = Boolean(j.scheduled_for && new Date(j.scheduled_for).getTime() - s.schedule_lead_minutes * 60_000 > Date.now());
+    if (later) await setStatus(q, j, "SCHEDULED", { type: "worker", id: workerId }, { reason, workerCancelled: workerId });
+    else await setStatus(q, j, "SEARCHING", { type: "worker", id: workerId }, { reason, workerCancelled: workerId }, "dispatch_started_at = now()");
     await logEvent(q, j.id, { type: "worker", id: workerId }, "worker.cancelled", { reason });
+    if (j.post_id) await q.query(`update post_applications set status = 'withdrawn', updated_at = now() where job_id = $1`, [j.id]);
     await q.query(`update worker_profiles set cancellations = cancellations + 1, available = false, updated_at = now() where user_id = $1`, [workerId]);
     const recent = await one<{ n: number }>(q, `select count(*)::int as n from job_events where kind = 'worker.cancelled' and actor_id = $1 and created_at > now() - interval '30 days'`, [workerId]);
     if ((recent?.n ?? 0) >= s.cancel_flag_threshold) {
@@ -459,11 +559,13 @@ export async function workerCancel(workerId: string, jobId: string, reason: stri
     }
     f.notices.push({
       userId: j.client_id,
-      n: { kind: "job", title: `${n.worker} had to cancel`, body: `Finding another ${n.trade} at no extra cost`, link: `/jobs/${j.id}`, sms: `Mjengo O'clock: ${n.worker} had to cancel job ${j.ref}. We're finding another ${n.trade} now at no extra cost. ${jobLink(j)}` },
+      n: later
+        ? { kind: "job", title: `${n.worker} had to cancel`, body: `We'll send another ${n.trade} before ${whenEAT(j.scheduled_for!)}, at no extra cost`, link: `/jobs/${j.id}`, sms: `Mjengo O'clock: ${n.worker} had to cancel job ${j.ref}. We'll send the nearest free ${n.trade} before ${whenEAT(j.scheduled_for!)} at no extra cost. ${jobLink(j)}` }
+        : { kind: "job", title: `${n.worker} had to cancel`, body: `Finding another ${n.trade} at no extra cost`, link: `/jobs/${j.id}`, sms: `Mjengo O'clock: ${n.worker} had to cancel job ${j.ref}. We're finding another ${n.trade} now at no extra cost. ${jobLink(j)}` },
     });
     f.notices.push({ userId: workerId, n: { kind: "job", title: `You cancelled ${j.ref}`, body: "You're set to unavailable. Go available again when you're ready.", link: "/work" } });
     touch(f, { ...j, worker_id: workerId });
-    f.then.push(() => offerNext(j.id));
+    if (!later) f.then.push(() => offerNext(j.id));
   });
 }
 

@@ -565,4 +565,71 @@ create index payments_crew on payments (crew_id) where crew_id is not null;
 ${rls(["employers", "employer_members", "employer_sites", "crews"])}
 `,
   },
+  {
+    // The jobs board: clients and companies post work, approved workers of the trade apply,
+    // and the poster hires. A hire is an ordinary booking paid into escrow, except that it
+    // goes straight to the chosen worker instead of being dispatched to the nearest one.
+    id: "006_job_posts",
+    sql: `
+create table job_posts (
+  id uuid primary key default gen_random_uuid(),
+  ref text not null unique,
+  poster_id uuid not null references users(id),
+  employer_id uuid references employers(id),
+  site_id uuid references employer_sites(id),
+  service_id uuid not null references services(id),
+  service_name text not null,
+  category_id text not null references categories(id),
+  title text not null,
+  description text not null,
+  hours numeric,
+  quantity numeric,
+  overtime_hours numeric,
+  address text not null,
+  lat double precision not null,
+  lng double precision not null,
+  address_notes text not null default '',
+  area text not null,
+  scheduled_for timestamptz not null,
+  workers int not null check (workers between 1 and 30),
+  base_kes int not null,
+  total_kes int not null,
+  earn_kes int not null,
+  po_number text,
+  status text not null default 'open' check (status in ('open','filled','closed','removed')),
+  closed_reason text,
+  closed_at timestamptz,
+  views int not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index job_posts_open_idx on job_posts (scheduled_for) where status = 'open';
+create index job_posts_poster_idx on job_posts (poster_id, created_at desc);
+create index job_posts_employer_idx on job_posts (employer_id, created_at desc) where employer_id is not null;
+
+create table post_applications (
+  id uuid primary key default gen_random_uuid(),
+  post_id uuid not null references job_posts(id) on delete cascade,
+  worker_id uuid not null references users(id),
+  note text not null default '',
+  status text not null default 'applied' check (status in ('applied','hired','declined','withdrawn','closed','lapsed')),
+  job_id uuid references jobs(id),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (post_id, worker_id)
+);
+create index post_applications_worker_idx on post_applications (worker_id, created_at desc);
+
+-- A hire is a booking that skips dispatch: the worker it goes to once paid.
+alter table jobs add column post_id uuid references job_posts(id);
+alter table jobs add column hire_worker_id uuid references users(id);
+create index jobs_post_idx on jobs (post_id) where post_id is not null;
+
+-- Hiring several applicants at once is paid like a crew, for people as well as companies.
+alter table crews alter column employer_id drop not null;
+alter table crews add column post_id uuid references job_posts(id);
+
+${rls(["job_posts", "post_applications"])}
+`,
+  },
 ];

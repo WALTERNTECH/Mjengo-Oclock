@@ -236,7 +236,7 @@ export async function offerView(q: Q, o: { id: string; distance_km: number; expi
     ref: j.ref,
     service: { name: j.service_name, category: j.category_id, pricing: j.pricing, hours: Number(j.hours), quantity: Number(j.quantity), unit: j.unit_label, overtimeHours: Number(j.overtime_hours), zone: j.zone },
     summary: priceLines(j).map((l) => l.detail).join(" + "),
-    area: areaOf(j.address),
+    area: areaOf(j.address, j),
     distanceKm: o.distance_km,
     earn: baseNet,
     description: j.description,

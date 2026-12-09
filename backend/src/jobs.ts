@@ -3,6 +3,7 @@ import { dispatchTick } from "./services/dispatch.js";
 import { autoRelease, detectNoShows, expireUnpaid } from "./services/jobflow.js";
 import { reconcile } from "./services/payments.js";
 import { sendDuePayouts } from "./services/payouts.js";
+import { closeStartedPosts } from "./services/posts.js";
 import { retryDueSms } from "./services/sms.js";
 import { background } from "./utils/background.js";
 
@@ -19,6 +20,7 @@ async function housekeeping() {
   await expireUnpaid();
   await detectNoShows();
   await autoRelease();
+  await closeStartedPosts();
   await sendDuePayouts();
   await retryDueSms();
   await db().query(`delete from otp_codes where created_at < now() - interval '2 days'`);

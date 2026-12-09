@@ -1,4 +1,4 @@
-import { Building2, ClipboardList, Coins, Gauge, HardHat, MapPin, PlusCircle, Receipt, Users, UsersRound, type LucideIcon } from "lucide-react";
+import { Building2, ClipboardList, Coins, Gauge, HardHat, MapPin, Megaphone, PlusCircle, Receipt, Users, UsersRound, type LucideIcon } from "lucide-react";
 
 // The employer dashboard's menu: Dashboard first, then groups that open like dropdowns,
 // the same frame as the operations console.
@@ -17,6 +17,7 @@ export const GROUPS: NavGroup[] = [
       { to: "/employer/book", label: "Book a crew", icon: PlusCircle, book: true },
       { to: "/employer/crews", label: "Crews", icon: UsersRound, badge: "crews" },
       { to: "/employer/jobs", label: "All bookings", icon: ClipboardList, badge: "jobs" },
+      { to: "/employer/posts", label: "Job posts", icon: Megaphone },
     ],
   },
   {

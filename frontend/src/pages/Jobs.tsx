@@ -13,7 +13,19 @@ export default function Jobs() {
   const past = data?.jobs.filter((j) => !OPEN.includes(j.status)) ?? [];
   return (
     <div className="stack g-24">
-      <PageHead title="My jobs" right={<LinkButton to="/" size="sm" variant="primary">Book</LinkButton>} />
+      <PageHead
+        title="My jobs"
+        right={
+          <div className="row g-8">
+            <LinkButton to="/posts" size="sm">
+              My job posts
+            </LinkButton>
+            <LinkButton to="/" size="sm" variant="primary">
+              Book
+            </LinkButton>
+          </div>
+        }
+      />
       {loading && <Skeleton h={160} />}
       {data && !data.jobs.length && (
         <Empty icon={<ClipboardList />} title="No jobs yet">
